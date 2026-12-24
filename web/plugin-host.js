@@ -4,6 +4,8 @@ import {icon} from './icons.js';
 import {inputRouter} from './input-router.js';
 
 const name=/^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$/;
+const topicName=/^[a-z][a-z0-9_.:/-]{1,95}$/;
+const topicWildcard=/^[a-z][a-z0-9_.:/-]{0,93}\.\*$/;
 const decoder=new TextDecoder('utf-8',{fatal:true});
 export function decodePacket(buffer){
   if(!(buffer instanceof ArrayBuffer)||buffer.byteLength<8)return;
@@ -11,9 +13,12 @@ export function decodePacket(buffer){
   const offset=8+Math.ceil(length/8)*8;
   if(view.getUint32(0)!==0x46445031||length>65536||offset>buffer.byteLength||buffer.byteLength-offset>8*1024*1024)return;
   try{
-    const {plugin,meta}=JSON.parse(decoder.decode(new Uint8Array(buffer,8,length)));
-    if(typeof plugin==='string'&&meta&&typeof meta==='object'&&!Array.isArray(meta))
-      return {plugin,meta,payload:new Uint8Array(buffer,offset)};
+    const {plugin,meta,topic}=JSON.parse(decoder.decode(new Uint8Array(buffer,8,length)));
+    if(typeof plugin==='string'&&meta&&typeof meta==='object'&&!Array.isArray(meta)){
+      const packet={plugin,meta,payload:new Uint8Array(buffer,offset)};
+      if(typeof topic==='string'&&topic)packet.topic=topic;
+      return packet;
+    }
   }catch{}
 }
 function addUnique(map,key,value){
@@ -21,18 +26,54 @@ function addUnique(map,key,value){
   map.set(key,value);
   return ()=>map.delete(key);
 }
+function validClientEntry(id,entry){
+  if(typeof entry!=='string')return false;
+  if(entry.includes('..')||entry.includes('\\')||entry.includes('://')||/[?#\0]/.test(entry))return false;
+  return entry.startsWith('./plugins/'+id+'/')||entry.startsWith('/plugins/'+id+'/');
+}
 export function pluginHost(boot,services){
-  if(boot.apiVersion!==1)throw Error('当前插件协议不受支持');
+  if(boot.apiVersion!==1&&boot.apiVersion!==2)throw Error('当前插件协议不受支持');
   const catalog=commands(services.notify),panes=new Map(),layouts=new Map(),hooks=new Map();
-  const providers=new Map(),tasks=[],settings=[],tools=[],inputs=new Map(),loaded=[],failures=[];
-  const router=inputRouter(inputs,services);
+  const providers=new Map(),tasks=[],settings=[],tools=[],inputs=new Map(),topicSubs=[],loaded=[],failures=[];
+  const router=inputRouter(inputs,services,boot.hostId||'local');
   const can=permission=>!permission||Object.values(boot.plugins).some(perms=>perms.includes(permission));
+  function publishTopic(topic,data,meta={},sourcePlugin=null){
+    if(typeof topic!=='string'||!topicName.test(topic))throw Error('无效的主题名 '+topic);
+    const info={...(meta&&typeof meta==='object'?meta:{}),topic};
+    if(sourcePlugin&&info.plugin===undefined)info.plugin=sourcePlugin;
+    for(const sub of [...topicSubs]){
+      if(sub.prefix?!topic.startsWith(sub.prefix):sub.pattern!==topic)continue;
+      try{
+        const result=sub.fn(data,info);
+        if(result?.catch)result.catch(err=>services.notify?.(err.message));
+      }catch(err){console.error('topic '+topic,err);services.notify?.(err.message);}
+    }
+  }
+  function subscribeTopic(pattern,fn,pluginId=null){
+    if(typeof fn!=='function')throw Error('主题订阅需要回调函数');
+    if(typeof pattern!=='string'||(!topicName.test(pattern)&&!topicWildcard.test(pattern)))
+      throw Error('无效的主题订阅模式 '+pattern);
+    const entry={pattern,prefix:pattern.endsWith('.*')?pattern.slice(0,-1):null,fn,plugin:pluginId};
+    topicSubs.push(entry);
+    return ()=>{
+      const idx=topicSubs.indexOf(entry);
+      if(idx>=0)topicSubs.splice(idx,1);
+    };
+  }
   function emit(event,...args){
     for(const fn of hooks.get(event)||[]){
       try{
         const result=fn(...args);
         if(result?.catch)result.catch(err=>services.notify(err.message));
       }catch(err){console.error(event,err);services.notify(err.message);}
+    }
+    if(event==='binary'){
+      const packet=args[0];
+      const topic=typeof packet?.topic==='string'?packet.topic:
+        (typeof packet?.meta?.topic==='string'?packet.meta.topic:null);
+      if(topic&&topicName.test(topic)){
+        publishTopic(topic,packet.payload,{...packet.meta,plugin:packet.plugin,binary:true},packet.plugin);
+      }
     }
   }
   function dirty(id){
@@ -44,7 +85,8 @@ export function pluginHost(boot,services){
     const contribute=(list,value)=>{list.push(value);dispose.push(()=>list.splice(list.indexOf(value),1));};
     const register=(map,key,value)=>dispose.push(addUnique(map,key,value));
     const api=Object.freeze({
-      id,version:1,user:boot.user,hostId:boot.hostId,hostname:boot.hostname,
+      id,version:boot.apiVersion,user:boot.user,hostId:boot.hostId,hostname:boot.hostname,
+      manifest:boot.pluginMeta?.[id]||null,
       ...services,can,leaf,split,icon,emit,
       extension:()=>services.extension(id),
       hasPane:type=>panes.has(type),
@@ -87,7 +129,35 @@ export function pluginHost(boot,services){
         if(typeof def.read!=='function')throw Error('输入源需要同步的 read()');
         if(can(def.permission))register(router.sources,def.id,def);
       },
+      inputTarget(def){
+        if(!can(def.permission))return;
+        if(typeof def.apply!=='function')throw Error('控制目标需要同步的 apply(intent, lease)');
+        if(def.hostId!==undefined&&typeof def.hostId!=='function'&&(typeof def.hostId!=='string'||!def.hostId))
+          throw Error('控制目标需要有效的 hostId');
+        const target={
+          id:def.id,owner:id,exclusive:def.exclusive,
+          hostId:def.hostId??(boot.hostId||'local'),
+          when:def.when,apply:def.apply,reset:def.reset,
+          seq:0,currentHostId:null,active:false
+        };
+        register(router.targets,def.id,target);
+      },
+      inputMapper(def){
+        if(!can(def.permission))return;
+        if(typeof def.source!=='string'||!def.source||typeof def.target!=='string'||!def.target||typeof def.map!=='function')
+          throw Error('输入映射需要 source、target 与同步的 map(sample, ctx)');
+        register(router.mappers,def.id,{
+          id:def.id,owner:id,source:def.source,target:def.target,when:def.when,map:def.map
+        });
+      },
+      emitIntent:router.emitIntent,
       readInput:router.read,ownsInput:router.owns,
+      publishTopic:(topic,data,meta={})=>publishTopic(topic,data,meta,id),
+      onTopic(pattern,fn){
+        const off=subscribeTopic(pattern,fn,id);
+        dispose.push(off);
+        return off;
+      },
       on(event,fn){
         if(!hooks.has(event))hooks.set(event,[]);
         if(event==='connect')contribute(hooks.get(event),()=>fn(services.extension(id)));
@@ -114,8 +184,14 @@ export function pluginHost(boot,services){
   async function load(){
     for(const id of Object.keys(boot.plugins)){
       if(!/^[a-z][a-z0-9_]{0,30}$/.test(id))throw Error('插件标识无效');
-      try{const mod=await import('./plugins/'+id+'/index.js');await install(id,mod.activate);}
-      catch(e){failures.push(id);console.error('Plugin '+id,e);}
+      const meta=boot.pluginMeta?.[id];
+      if(meta?.scope==='server'||meta?.clientEntry===null)continue;
+      const entry=meta?.clientEntry||('./plugins/'+id+'/index.js');
+      try{
+        if(!validClientEntry(id,entry))throw Error('插件入口地址不可用 '+entry);
+        const mod=await import(entry);
+        await install(id,mod.activate);
+      }catch(e){failures.push(id);console.error('Plugin '+id,e);}
     }
     for(const [key,layout] of [...layouts].sort((a,b)=>a[1].order-b[1].order)){
       const {title,ic,build}=layout;
@@ -132,7 +208,10 @@ export function pluginHost(boot,services){
       }];
     }
   }
-  return {catalog,panes,can,load,install,inputs,router,tools,tasks,settings,providers,emit,reset:router.reset,dirty,loaded,failures};
+  return {
+    catalog,panes,can,load,install,inputs,router,tools,tasks,settings,providers,
+    emit,publishTopic,onTopic:subscribeTopic,reset:router.reset,dirty,loaded,failures
+  };
 }
 
 // Detaching a view leaves the plugin and any background input source alive.

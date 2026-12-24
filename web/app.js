@@ -97,6 +97,8 @@ function settings(){
   const meta=document.createElement('p');meta.className='auth-help';
   meta.textContent='Fielddeck '+boot.version+' · 已加载 '+host.loaded.join(' / ');
   if(host.failures.length)meta.textContent+=' · 加载失败 '+host.failures.join(' / ');
+  const missing=Object.entries(boot.pluginMeta||{}).flatMap(([id,m])=>(m?.missingRequirements||[]).map(r=>id+': '+r.name));
+  if(missing.length)meta.textContent+=' · 缺少外部依赖 '+missing.join(' / ');
   container.append(meta);
 }
 let shortcuts;

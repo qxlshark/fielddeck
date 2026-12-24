@@ -4,19 +4,34 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 import importlib
+import importlib.util
 import json
 import logging
 from pathlib import Path
 import re
 import socket
 import struct
+import sys
+import types
 
 from aiohttp import WSMsgType
 
+from manifest import (
+    PLUGIN_ID,
+    PluginManifest,
+    check_external_requirements,
+    discover_plugins,
+    load_manifest,
+    resolve_load_order,
+)
+
 PROJECT = Path(__file__).resolve().parents[1]
+BUILTIN_SERVER_PLUGINS = PROJECT / 'server' / 'plugins'
+BUILTIN_WEB_PLUGINS = PROJECT / 'web' / 'plugins'
 VERSION = (PROJECT / 'VERSION').read_text(encoding='utf8').strip()
 LOG = logging.getLogger('fielddeck')
 IDENTIFIER = re.compile(r'[A-Za-z][A-Za-z0-9_.-]{0,63}')
+TOPIC_NAME = re.compile(r'[a-z][a-z0-9_.:/-]{1,95}')
 ROLES = ('viewer', 'operator', 'admin')
 
 
@@ -33,6 +48,14 @@ class Operation:
     permission: str
     handler: object
     background: bool
+
+
+@dataclass(frozen=True)
+class Topic:
+    name: str
+    owner: str
+    permission: str
+    schema: dict | None = None
 
 
 class PluginAPI:
@@ -67,7 +90,16 @@ class PluginAPI:
             raise ValueError(f'Invalid or duplicate stream {path}')
         self.kernel.streams[path] = Operation(self.id, permission, handler, False)
 
-    def packet(self, metadata, payload):
+    def topic(self, name, permission, *, schema=None):
+        """Register a named cross-plugin data topic protected by permission."""
+        self._guard(permission)
+        if not isinstance(name, str) or not TOPIC_NAME.fullmatch(name) or name in self.kernel.topics:
+            raise ValueError(f'Invalid or duplicate topic {name}')
+        if schema is not None and not isinstance(schema, dict):
+            raise TypeError('Topic schema must be a dictionary or None')
+        self.kernel.topics[name] = Topic(name, self.id, permission, schema)
+
+    def packet(self, metadata, payload, *, topic=None):
         """Frame a typed-array sample for authenticated peers that opted in.
 
         Packet ownership is determined by the registering plugin. Align the
@@ -75,7 +107,15 @@ class PluginAPI:
         """
         if not isinstance(metadata, dict) or not isinstance(payload, (bytes, bytearray, memoryview)):
             raise TypeError('Expected a metadata dictionary and a binary buffer')
-        header = json.dumps({'plugin': self.id, 'meta': metadata}, ensure_ascii=False,
+        body = {'plugin': self.id, 'meta': metadata}
+        if topic is not None:
+            if not isinstance(topic, str) or not TOPIC_NAME.fullmatch(topic):
+                raise ValueError(f'Invalid topic {topic!r}')
+            registered = self.kernel.topics.get(topic)
+            if registered is not None and registered.owner != self.id:
+                raise ValueError(f'{self.id}: topic {topic} belongs to {registered.owner}')
+            body['topic'] = topic
+        header = json.dumps(body, ensure_ascii=False,
                             separators=(',', ':'), allow_nan=False).encode('utf-8')
         if len(header) > 65536 or memoryview(payload).nbytes > 8 * 1024 * 1024:
             raise ValueError('Plugin packet too large')
@@ -92,23 +132,101 @@ class PluginAPI:
             self.kernel.health_data[self.id] = health
 
 
+def _load_external_setup(manifest: PluginManifest):
+    if not manifest.server_entry:
+        raise ValueError(f'{manifest.id}: missing server entry for scope {manifest.scope!r}')
+    entry_path = (manifest.source_dir / manifest.server_entry).resolve(strict=True)
+    if not entry_path.is_relative_to(manifest.source_dir):
+        raise ValueError(f'{manifest.id}: server entry escapes plugin directory')
+    namespace = 'fielddeck_ext_plugins'
+    if namespace not in sys.modules:
+        pkg = types.ModuleType(namespace)
+        pkg.__path__ = []
+        sys.modules[namespace] = pkg
+    mod_name = f'{namespace}.{manifest.id}'
+    search_locations = [str(entry_path.parent)] if entry_path.name == '__init__.py' else None
+    spec = importlib.util.spec_from_file_location(mod_name, entry_path,
+                                                  submodule_search_locations=search_locations)
+    if spec is None or spec.loader is None:
+        raise ImportError(f'Unable to load plugin {manifest.id} from {entry_path}')
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[mod_name] = module
+    try:
+        spec.loader.exec_module(module)
+    except Exception:
+        sys.modules.pop(mod_name, None)
+        raise
+    setup = getattr(module, 'setup', None)
+    if not callable(setup):
+        sys.modules.pop(mod_name, None)
+        raise ValueError(f'{manifest.id}: server entry must define callable setup(api)')
+    return setup
+
+
 class Kernel:
     def __init__(self, args):
         self.args, self.root = args, args.root.resolve(strict=True)
         self.roles, self.plugins, self.ops, self.streams = {}, {}, {}, {}
+        self.topics, self.manifests, self.missing_requirements = {}, {}, {}
         self.hooks = {name: [] for name in ('startup', 'shutdown', 'connect', 'disconnect')}
         self.hello_data, self.health_data = {}, {}
         self.clients = set()
 
-    def install(self, name, setup=None):
-        if not re.fullmatch(r'[a-z][a-z0-9_]{0,30}', name) or name in self.plugins:
+    def _load_setup(self, name, manifest):
+        if manifest is not None and not manifest.source_dir.is_relative_to(BUILTIN_SERVER_PLUGINS.resolve()):
+            return _load_external_setup(manifest)
+        return importlib.import_module('plugins.' + name).setup
+
+    def install(self, name, setup=None, *, manifest=None, strict_requirements=False):
+        if not PLUGIN_ID.fullmatch(name) or name in self.plugins:
             raise ValueError(f'Invalid or duplicate plugin {name}')
+        if manifest is None and setup is None:
+            builtin_manifest = BUILTIN_SERVER_PLUGINS / name / 'plugin.json'
+            if builtin_manifest.is_file():
+                web_dir = BUILTIN_WEB_PLUGINS / name
+                manifest = load_manifest(builtin_manifest, default_client_dir=web_dir if web_dir.is_dir() else None)
+        if manifest is not None and manifest.id != name:
+            raise ValueError(f'Manifest id {manifest.id!r} does not match plugin name {name!r}')
+
+        missing = []
+        if manifest is not None:
+            missing = check_external_requirements(manifest)
+            if missing:
+                for item in missing:
+                    LOG.warning('Plugin %s missing external requirement %s (%s): %s',
+                                name, item['name'], item['check'], item['hint'])
+                if strict_requirements or any(item.get('required') for item in missing):
+                    details = '; '.join(f"{item['name']}: {item['hint']}" for item in missing)
+                    raise RuntimeError(f'Plugin {name} missing required external dependencies: {details}')
+
         if setup is None:
-            setup = importlib.import_module('plugins.' + name).setup
+            if manifest is not None and manifest.scope == 'client':
+                def setup(api):
+                    api.capability(f'{name}.use', roles=('viewer', 'operator'))
+            else:
+                setup = self._load_setup(name, manifest)
+
         self.plugins[name] = []
-        setup(PluginAPI(self, name))
-        if not self.plugins[name]:
-            raise ValueError(f'{name} must declare at least one capability')
+        if manifest is not None:
+            self.manifests[name] = manifest
+            self.missing_requirements[name] = missing
+        try:
+            setup(PluginAPI(self, name))
+            if not self.plugins[name]:
+                raise ValueError(f'{name} must declare at least one capability')
+        except Exception:
+            for perm in self.plugins.pop(name, ()):
+                self.roles.pop(perm, None)
+            self.manifests.pop(name, None)
+            self.missing_requirements.pop(name, None)
+            raise
+
+    def install_all(self, names, *, extra_dirs=(), strict_requirements=False):
+        registry = discover_plugins(BUILTIN_SERVER_PLUGINS, BUILTIN_WEB_PLUGINS, extra_dirs)
+        ordered = resolve_load_order(names, registry)
+        for manifest in ordered:
+            self.install(manifest.id, manifest=manifest, strict_requirements=strict_requirements)
+        return ordered
 
     def allowed(self, user, permission):
         return user.role in self.roles.get(permission, ())
@@ -117,9 +235,55 @@ class Kernel:
         return {name: [p for p in perms if self.allowed(user, p)]
                 for name, perms in self.plugins.items() if any(self.allowed(user, p) for p in perms)}
 
+    def allowed_topics(self, user):
+        return {
+            name: {
+                'owner': topic.owner,
+                'permission': topic.permission,
+                **({'schema': topic.schema} if topic.schema is not None else {}),
+            }
+            for name, topic in self.topics.items()
+            if self.allowed(user, topic.permission)
+        }
+
     def bootstrap(self, user):
-        return dict(version=VERSION, apiVersion=1, hostname=socket.gethostname(), hostId='local',
-                    user={'name': user.username, 'role': user.role}, plugins=self.enabled(user))
+        enabled = self.enabled(user)
+        plugin_meta = {}
+        for name in enabled:
+            manifest = self.manifests.get(name)
+            if manifest is not None:
+                client_entry = (
+                    f'./plugins/{name}/{manifest.client_entry}'
+                    if manifest.scope != 'server' and manifest.client_entry
+                    else None
+                )
+                plugin_meta[name] = {
+                    'version': manifest.version,
+                    'apiVersion': manifest.api_version,
+                    'scope': manifest.scope,
+                    'title': manifest.title,
+                    'clientEntry': client_entry,
+                    'missingRequirements': list(self.missing_requirements.get(name, ())),
+                }
+            else:
+                plugin_meta[name] = {
+                    'version': VERSION,
+                    'apiVersion': 1,
+                    'scope': 'both',
+                    'title': name,
+                    'clientEntry': f'./plugins/{name}/index.js',
+                    'missingRequirements': [],
+                }
+        return dict(
+            version=VERSION,
+            apiVersion=2,
+            hostname=socket.gethostname(),
+            hostId='local',
+            user={'name': user.username, 'role': user.role},
+            plugins=enabled,
+            pluginMeta=plugin_meta,
+            topics=self.allowed_topics(user),
+        )
 
     def metadata(self, user, *, health=False):
         ext = {}

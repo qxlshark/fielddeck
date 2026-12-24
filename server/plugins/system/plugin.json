@@ -1,0 +1,10 @@
+{
+  "id": "system",
+  "version": "0.2.0",
+  "apiVersion": 2,
+  "scope": "both",
+  "title": "系统监控",
+  "description": "主机状态、资源负载、进程列表与网络计数器",
+  "requires": [],
+  "externalRequirements": []
+}

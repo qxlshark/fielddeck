@@ -1,0 +1,10 @@
+{
+  "id": "services",
+  "version": "0.2.0",
+  "apiVersion": 2,
+  "scope": "both",
+  "title": "服务管理",
+  "description": "受控 systemd 服务清册、状态管理与实时日志流",
+  "requires": [],
+  "externalRequirements": []
+}

@@ -1,0 +1,10 @@
+{
+  "id": "terminal",
+  "version": "0.2.0",
+  "apiVersion": 2,
+  "scope": "both",
+  "title": "终端",
+  "description": "按连接隔离的交互式 PTY 终端与快捷任务",
+  "requires": [],
+  "externalRequirements": []
+}

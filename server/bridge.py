@@ -10,16 +10,17 @@ import ipaddress
 import json
 import logging
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import ssl
 import time
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from aiohttp import web
 
 import identity
 from kernel import Kernel, Peer, PROJECT
+from manifest import PLUGIN_ID, parse_plugin_dirs
 from plugins import DEFAULT_PLUGINS
 
 STATIC = PROJECT / 'web'
@@ -73,7 +74,8 @@ class Gateway:
         request['identity'] = user
         request['track'] = lambda ws: self.streams.__setitem__(ws, (key, user))
         if request.path.startswith('/plugins/'):
-            name = request.path.split('/')[2]
+            parts = request.path.split('/')
+            name = parts[2] if len(parts) > 2 else ''
             if name not in self.kernel.enabled(user):
                 return error('插件未启用或权限不足', 403)
         return await handler(request)
@@ -171,6 +173,43 @@ class Gateway:
     async def index(self, _):
         return web.FileResponse(STATIC / 'index.html')
 
+    async def plugin_asset(self, request):
+        plugin_id = request.match_info['plugin_id']
+        tail = request.match_info['tail']
+        if not PLUGIN_ID.fullmatch(plugin_id) or plugin_id not in self.kernel.enabled(request['identity']):
+            return error('插件未启用或权限不足', 403)
+        raw_decoded = unquote(request.raw_path.split('?', 1)[0])
+        if '\x00' in tail or '\\' in tail or '\x00' in raw_decoded or '\\' in raw_decoded:
+            return error('路径无效', 403)
+        if any(seg == '..' for seg in raw_decoded.split('/')):
+            return error('路径无效', 403)
+        parts = PurePosixPath(tail).parts
+        if not parts or any(p in ('', '.', '..') or p.startswith('/') for p in parts):
+            return error('路径无效', 403)
+        manifest = self.kernel.manifests.get(plugin_id)
+        if manifest is not None:
+            if manifest.scope == 'server' or manifest.client_dir is None:
+                return error('插件未提供前端资源', 404)
+            base_dir = manifest.client_dir
+        else:
+            base_dir = STATIC / 'plugins' / plugin_id
+        try:
+            base = base_dir.resolve(strict=True)
+        except OSError:
+            return error('文件不存在', 404)
+        current = base
+        for part in parts:
+            current = current / part
+            if current.is_symlink():
+                return error('禁止访问符号链接', 403)
+        try:
+            target = current.resolve(strict=True)
+        except OSError:
+            return error('文件不存在', 404)
+        if not target.is_relative_to(base) or not target.is_file():
+            return error('文件不存在', 404)
+        return web.FileResponse(target)
+
     async def bootstrap(self, request):
         return web.json_response(self.kernel.bootstrap(request['identity']))
 
@@ -239,6 +278,7 @@ class Gateway:
         for path in self.kernel.streams:
             app.router.add_get(path,self.stream)
         app.router.add_get('/',self.index)
+        app.router.add_get('/plugins/{plugin_id}/{tail:.+}',self.plugin_asset)
         app.router.add_static('/',STATIC,follow_symlinks=False)
         app.on_response_prepare.append(self.headers)
         app.on_startup.append(self.startup)
@@ -262,6 +302,7 @@ def main():
     parser.add_argument('--root',type=Path,default=PROJECT)
     parser.add_argument('--state',type=Path,default=default_state_dir())
     parser.add_argument('--plugins',default=os.environ.get('FIELDDECK_PLUGINS',DEFAULT_PLUGINS))
+    parser.add_argument('--plugin-dir',action='append',default=[],type=Path)
     parser.add_argument('--mode',default=os.environ.get('FIELDDECK_MODE',os.environ.get('ROBOT_CONSOLE_MODE','simulation')))
     parser.add_argument('--cert',type=Path)
     parser.add_argument('--key',type=Path)
@@ -278,8 +319,9 @@ def main():
     logging.basicConfig(level=logging.INFO)
     identity.configure(args.state)
     kernel = Kernel(args)
-    for plugin in filter(None, map(str.strip,args.plugins.split(','))):
-        kernel.install(plugin)
+    extra_dirs = [*parse_plugin_dirs(os.environ.get('FIELDDECK_PLUGIN_DIRS')), *args.plugin_dir]
+    plugin_names = list(filter(None, map(str.strip, args.plugins.split(','))))
+    kernel.install_all(plugin_names, extra_dirs=extra_dirs)
     web.run_app(Gateway(kernel).create_app(),host=args.host,port=args.port,ssl_context=tls,access_log=None)
 
 
