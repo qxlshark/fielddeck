@@ -1,0 +1,29 @@
+[hidden]{display:none!important}
+#canvas:focus{outline:0}
+@media(min-width:621px) and (max-width:850px){.top-tools{gap:7px}}
+#plugin-tools{display:contents}
+#host-name{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;max-width:125px}
+#host-meta{white-space:nowrap}
+#auth-btn{max-width:144px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.account h3,.account p{margin:0 0 10px}.account p{font:12px var(--mono);color:var(--muted)}
+.account details,.account label{display:block;margin:16px 0}.account summary{cursor:pointer}
+.account input{display:block;margin-top:5px;width:100%;padding:7px;border:1px solid var(--line);background:var(--base);color:var(--title);border-radius:4px}
+.account .logout{height:31px;padding:0 12px}.account .add-button{display:inline-flex}
+#dialog:has(.picker){width:min(690px,94vw)}.picker small{line-height:1.5}
+#toast{pointer-events:none}
+#pane-menu{width:min(240px,96vw)}
+#dialog:has(.key-editor){width:min(620px,94vw)}
+#dialog-body:has(.key-editor){overflow:hidden;display:flex;flex-direction:column}
+.key-editor{display:flex;flex-direction:column;min-height:0;height:min(490px,58vh)}
+.key-editor .key-filter{width:100%;font:inherit;color:var(--title);background:var(--base);padding:8px 10px;border:1px solid var(--line);border-radius:4px}
+.key-note,.key-label small{font-size:11px;color:var(--muted)}
+.key-note{padding:9px 0;min-height:34px}.key-note.warning{color:var(--accent)}
+.key-list{overflow:auto;padding-right:7px;scrollbar-gutter:stable}
+.key-editor .shortcut{gap:7px;padding:8px 0;flex-wrap:wrap}
+.key-label{margin-right:auto}.key-label small{margin-left:10px}
+.key-editor button{border-radius:4px;padding:5px 8px;border:1px solid var(--line);background:var(--base)}
+.key-editor button:hover,.key-bind.recording{background:var(--raised);border-color:var(--accent)}
+.key-editor .key-reset{border:none;font-size:11px;color:var(--muted);background:transparent}
+.key-editor .shortcut>kbd{color:var(--muted);padding:5px 8px}
+@media(max-width:510px){.key-label small{display:none}.key-editor .shortcut{font-size:12px}.key-editor kbd{font-size:11px}}
+@media(max-width:720px){#auth-btn{display:inline-flex;width:26px;font-size:0}#plugin-tools .stop-action{font-size:0;padding:0 8px}}

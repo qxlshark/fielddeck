@@ -1,0 +1,25 @@
+.workspace-tabs{display:flex;align-items:center;gap:6px;min-width:0;height:100%;flex:1}
+.workspace-tabs>.iconbtn,.workspace-tabs>.mode-tag{flex:none}
+#tabs{display:flex;align-items:stretch;min-width:0;max-width:100%;height:100%;overflow-x:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+.workspace-tab{display:flex;align-items:center;position:relative;flex:0 0 auto;max-width:220px;padding:0 4px 0 2px;border-right:1px solid var(--line2)}
+.workspace-tab.selected{background:var(--panel)}
+.workspace-tab.selected:after{content:"";position:absolute;height:2px;left:0;right:0;bottom:0;background:var(--accent)}
+.workspace-tab-select,.workspace-tab-close,.rename-canvas{border:0;background:transparent;color:var(--muted)}
+.workspace-tab-select{display:flex;align-items:center;gap:7px;min-width:0;height:100%;font-size:12px;text-align:left;padding:0 5px}
+.workspace-tab.selected .workspace-tab-select{color:var(--title)}.workspace-tab.selected .workspace-tab-select .ico{color:var(--accent)}
+.workspace-label{display:block;min-width:0;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.workspace-tab-close,.rename-canvas{display:grid;place-items:center;flex:none;width:21px;height:23px;border-radius:3px;padding:2px}
+.workspace-tab-close:hover,.rename-canvas:hover{background:var(--raised);color:var(--title)}
+.top-tools{flex:none}.canvas-row{display:flex;align-items:center;min-width:0;border-radius:5px}
+.canvas-row.selected{background:var(--tint)}.canvas-row .nav-item{min-width:0;flex:1}
+.canvas-row .nav-item.active{border-color:transparent}.canvas-row .rename-canvas{margin-right:4px;opacity:0}
+.canvas-row:hover .rename-canvas,.canvas-row:focus-within .rename-canvas,.canvas-row.selected .rename-canvas{opacity:1}
+.new-canvas{margin-top:3px;color:var(--muted)}
+.canvas-form{display:grid;gap:15px}.canvas-form label{display:grid;gap:6px;font-size:13px}
+.canvas-form input,.canvas-form select{min-width:0;width:100%;border:1px solid var(--line);background:var(--base);color:var(--title);padding:7px 9px;border-radius:4px}
+.canvas-form .form-options:empty,.canvas-form .form-error:empty{display:none}
+.form-actions{display:flex;justify-content:flex-end;gap:8px}.plain-action{border:1px solid var(--line);border-radius:4px;background:var(--panel);color:var(--text);padding:4px 12px}
+.workspace-confirm{padding-bottom:16px;overflow-wrap:anywhere}
+@media (hover:none){.canvas-row .rename-canvas{opacity:1}}
+@media (max-width:740px){.workspace-tab{max-width:150px}.workspace-tabs{gap:3px}.top-tools{gap:4px}}
+@media (max-width:490px){.workspace-tab{max-width:112px}.workspace-tab-select{gap:4px;padding:0 3px}.workspace-tab-close{width:16px}.top-tools .connection{display:none}.workspace-tabs>.mode-tag{font-size:9px;padding:2px 3px}}

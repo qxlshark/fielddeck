@@ -1,0 +1,176 @@
+import {types,presets,leaf,split,valid} from './model.js';
+import {commands} from './commands.js';
+import {icon} from './icons.js';
+import {inputRouter} from './input-router.js';
+
+const name=/^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$/;
+const decoder=new TextDecoder('utf-8',{fatal:true});
+export function decodePacket(buffer){
+  if(!(buffer instanceof ArrayBuffer)||buffer.byteLength<8)return;
+  const view=new DataView(buffer),length=view.getUint32(4,true);
+  const offset=8+Math.ceil(length/8)*8;
+  if(view.getUint32(0)!==0x46445031||length>65536||offset>buffer.byteLength||buffer.byteLength-offset>8*1024*1024)return;
+  try{
+    const {plugin,meta}=JSON.parse(decoder.decode(new Uint8Array(buffer,8,length)));
+    if(typeof plugin==='string'&&meta&&typeof meta==='object'&&!Array.isArray(meta))
+      return {plugin,meta,payload:new Uint8Array(buffer,offset)};
+  }catch{}
+}
+function addUnique(map,key,value){
+  if(typeof key!=='string'||!name.test(key)||map.has(key))throw Error('无效或重复的注册项 '+key);
+  map.set(key,value);
+  return ()=>map.delete(key);
+}
+export function pluginHost(boot,services){
+  if(boot.apiVersion!==1)throw Error('当前插件协议不受支持');
+  const catalog=commands(services.notify),panes=new Map(),layouts=new Map(),hooks=new Map();
+  const providers=new Map(),tasks=[],settings=[],tools=[],inputs=new Map(),loaded=[],failures=[];
+  const router=inputRouter(inputs,services);
+  const can=permission=>!permission||Object.values(boot.plugins).some(perms=>perms.includes(permission));
+  function emit(event,...args){
+    for(const fn of hooks.get(event)||[]){
+      try{
+        const result=fn(...args);
+        if(result?.catch)result.catch(err=>services.notify(err.message));
+      }catch(err){console.error(event,err);services.notify(err.message);}
+    }
+  }
+  function dirty(id){
+    const pane=panes.get(services.paneType(id));
+    return !!pane?.dirty?.(id);
+  }
+  async function install(id,activate){
+    const dispose=[];
+    const contribute=(list,value)=>{list.push(value);dispose.push(()=>list.splice(list.indexOf(value),1));};
+    const register=(map,key,value)=>dispose.push(addUnique(map,key,value));
+    const api=Object.freeze({
+      id,version:1,user:boot.user,hostId:boot.hostId,hostname:boot.hostname,
+      ...services,can,leaf,split,icon,emit,
+      extension:()=>services.extension(id),
+      hasPane:type=>panes.has(type),
+      pane(def){
+        if(!can(def.permission))return;
+        if(!def.title||typeof def.mount!=='function'||def.type==='empty')throw Error('缺少窗口标题或挂载函数');
+        const item={...def,plugin:id};
+        register(panes,def.type,item);
+        types[def.type]=[def.title,def.icon||'overview',typeof def.topic==='string'?def.topic:'',def.description||''];
+        dispose.push(()=>delete types[def.type]);
+        api.command({id:'pane.'+def.type,title:'打开'+def.title,icon:def.icon,description:def.description,
+          aliases:[def.type,id,...def.aliases||[]],run:()=>services.openPane(def.type)});
+      },
+      preset(key,title,ic,build,order=100){
+        if(!title||typeof build!=='function'||!Number.isFinite(order))throw Error('无效预设 '+key);
+        register(layouts,key,{title,ic,build,order});
+      },
+      command(def){
+        if(!can(def.permission))return;
+        if(def.id?.startsWith('preset.'))throw Error('预设命令由工作台生成');
+        try{dispose.push(catalog.add({...def,plugin:id}));}
+        catch(error){
+          if(error.code!=='keyConflict')throw error;
+          dispose.push(catalog.add({...def,plugin:id,keys:[]}));
+          services.notify(error.message+'，可在快捷键中重新设置「'+def.title+'」');
+        }
+      },
+      execute:(key,context)=>catalog.run(key,context??services.context?.()),
+      provider(def){
+        if(!can(def.permission))return;
+        if(!/^[^\sa-zA-Z0-9]$/.test(def.prefix)||providers.has(def.prefix)||typeof def.query!=='function')
+          throw Error('命令前缀不可用 '+def.prefix);
+        providers.set(def.prefix,def);dispose.push(()=>providers.delete(def.prefix));
+      },
+      tasks(load){contribute(tasks,load);},
+      toolbar(def){if(can(def.permission))contribute(tools,{...def,plugin:id});},
+      settings(def){if(can(def.permission))contribute(settings,{...def,plugin:id});},
+      input(def){if(can(def.permission))register(inputs,def.id,def);},
+      inputSource(def){
+        if(typeof def.read!=='function')throw Error('输入源需要同步的 read()');
+        if(can(def.permission))register(router.sources,def.id,def);
+      },
+      readInput:router.read,ownsInput:router.owns,
+      on(event,fn){
+        if(!hooks.has(event))hooks.set(event,[]);
+        if(event==='connect')contribute(hooks.get(event),()=>fn(services.extension(id)));
+        else if(event==='binary')contribute(hooks.get(event),packet=>{
+          if(packet.plugin===id)return fn(packet.meta,packet.payload);
+        });
+        else contribute(hooks.get(event),fn);
+      },
+      style(file='style.css'){
+        const url=new URL(file,location.origin+'/plugins/'+id+'/');
+        if(url.origin!==location.origin||!url.pathname.startsWith('/plugins/'+id+'/'))throw Error('样式地址不可用');
+        const tag=document.createElement('link');tag.rel='stylesheet';tag.href=url.href;
+        document.head.append(tag);dispose.push(()=>tag.remove());
+      }
+    });
+    try{
+      await activate(api);
+      loaded.push(id);
+    }catch(e){
+      for(const undo of dispose.reverse())undo();
+      failures.push(id);console.error('Plugin '+id,e);
+    }
+  }
+  async function load(){
+    for(const id of Object.keys(boot.plugins)){
+      if(!/^[a-z][a-z0-9_]{0,30}$/.test(id))throw Error('插件标识无效');
+      try{const mod=await import('./plugins/'+id+'/index.js');await install(id,mod.activate);}
+      catch(e){failures.push(id);console.error('Plugin '+id,e);}
+    }
+    for(const [key,layout] of [...layouts].sort((a,b)=>a[1].order-b[1].order)){
+      const {title,ic,build}=layout;
+      presets[key]=[title,ic,()=>{
+        try{
+          const tree=build();
+          if(!valid(tree))throw Error('窗口树无效');
+          return tree;
+        }catch(err){
+          console.error('Preset '+key,err);
+          services.notify('预设加载失败 · '+title);
+          return leaf();
+        }
+      }];
+    }
+  }
+  return {catalog,panes,can,load,install,inputs,router,tools,tasks,settings,providers,emit,reset:router.reset,dirty,loaded,failures};
+}
+
+// Detaching a view leaves the plugin and any background input source alive.
+export function mountPlugin(def,body,context){
+  const controller=new AbortController();
+  let view,detail;
+  try{
+    view=def.mount(body,{...context,signal:controller.signal})||{};
+    if(view.then){
+      view.catch(err=>console.error(def.type,err));
+      throw Error('mount 应同步返回生命周期对象');
+    }
+  }catch(err){controller.abort();throw err;}
+  function call(method,...args){
+    if(controller.signal.aborted)return;
+    try{return view[method]?.(...args);}
+    catch(err){
+      destroy();
+      console.error(def.type,method,err);
+      body.textContent='窗口已暂停 · '+(err.message||'插件错误');
+    }
+  }
+  const observer=new ResizeObserver(entries=>{
+    const {width,height}=entries[0].contentRect;
+    if(!width||!height||controller.signal.aborted)return;
+    const next=width<(def.detailWidth??440)||height<(def.detailHeight??240)?'summary':'detail';
+    if(next!==detail){detail=next;body.dataset.detail=detail;call('detail',detail);}
+    call('resize',width,height);
+  });
+  function destroy(){
+    if(controller.signal.aborted)return;
+    observer.disconnect();controller.abort();
+    try{view.destroy?.();}catch(e){console.error(def.type,e);}
+    finally{delete body.dataset.detail;}
+  }
+  observer.observe(body);
+  return {
+    resize:()=>call('resize',body.clientWidth,body.clientHeight),message:m=>call('message',m),
+    sample:(k,d)=>call('sample',k,d),topic:()=>call('topic'),destroy
+  };
+}

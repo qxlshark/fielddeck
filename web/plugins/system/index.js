@@ -1,0 +1,69 @@
+import {overview} from './overview.js';
+import {tasks} from './tasks.js';
+import {network} from './network.js';
+import {element} from './ui.js';
+
+export function activate(api){
+  api.style();
+  const views=new Set();
+  let history=[],pending=false,queued=false,generation=0;
+  function refresh(){
+    if(queued)return;
+    queued=true;
+    queueMicrotask(()=>{queued=false;poll();});
+  }
+  async function poll(){
+    if(!api.isConnected()||document.hidden||pending)return;
+    const active=[...views].map(view=>[view,view.wants?view.wants():{}]).filter(([,want])=>want);
+    if(!active.length)return;
+    const generationAtRequest=generation;
+    pending=true;
+    const flags={
+      processes:active.some(([,want])=>want.processes),
+      connections:active.some(([,want])=>want.connections)
+    };
+    try{
+      const sample=await api.request('system.snapshot',flags);
+      if(generationAtRequest!==generation)return;
+      const {timestamp,cpu,memory,gpu,network}=sample;
+      history=history.filter(s=>s.timestamp<timestamp&&s.timestamp>=timestamp-60000);
+      history.push({timestamp,cpu,memory,gpu,network});
+      for(const [view] of active){
+        if(!views.has(view))continue;
+        view.notice.hidden=true;
+        view.draw(sample,history);
+      }
+    }catch(e){
+      for(const [view] of active){
+        if(!views.has(view))continue;
+        view.notice.textContent='采样失败 · '+e.message;
+        view.notice.hidden=false;
+      }
+    }finally{pending=false;}
+  }
+  function mount(create){
+    return (el,ctx)=>{
+      const root=element('div','sys-pane'),notice=element('div','sys-notice','正在读取设备信息…');
+      el.append(notice,root);
+      let topic='';
+      const view=create(root,{...ctx,setTopic(value){topic=value;ctx.setTopic(value);}},{...api,refresh});
+      view.notice=notice;views.add(view);refresh();
+      return {
+        resize:view.resize,
+        destroy(){views.delete(view);},
+        topic:()=>topic
+      };
+    };
+  }
+  api.on('tick',poll);
+  api.on('disconnect',()=>{generation++;history=[];});
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
+  api.pane({type:'overview',title:'设备概述',icon:'host',permission:'system.read',aliases:['fastfetch','主机','系统'],
+    description:'查看硬件、系统、运行时间、存储与传感器',mount:mount(overview),detailWidth:350,detailHeight:342});
+  api.pane({type:'tasks',title:'任务管理器',icon:'pulse',permission:'system.read',aliases:['CPU','内存','进程','GPU'],
+    description:'查看各核心负载、资源趋势与进程排行',mount:mount(tasks),detailWidth:505,detailHeight:342});
+  api.pane({type:'network',title:'网络监控',icon:'network',permission:'system.read',aliases:['流量','网卡','吞吐','TCP'],
+    description:'查看网卡状态、收发速率和历史趋势',mount:mount(network),detailWidth:375,detailHeight:225});
+  api.preset('system','设备监控','host',()=>api.split('x',.38,
+    api.split('y',.52,api.leaf('overview'),api.leaf('network')),api.leaf('tasks')),1);
+}

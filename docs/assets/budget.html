@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Fielddeck · 多主机链路试算</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#17191b;--dim:#454a4d;--line:#b5babc;--lan:#006d62;--direct:#245884;--relay:#984518;--paper:#fff}
+body{color:var(--ink);background:var(--paper);font:16px/1.6 "Times New Roman","SimSun",serif;margin:0}
+main{max-width:1152px;padding:24px 36px 42px;margin:auto}
+header,.row,.tabs,.tools{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid var(--ink);padding-bottom:10px;color:var(--dim);font-size:15px}
+header b{font-size:18px;letter-spacing:.03em;color:var(--ink)}
+h1{font-size:clamp(23px,3vw,32px);margin:20px 0 5px;line-height:1.4;text-wrap:balance}
+h2,caption{font-size:19px;line-height:1.45;margin:0;font-weight:700}
+p,figure{margin:0}
+a{color:var(--direct);text-underline-offset:3px}
+.muted,.desc,figcaption,.note{color:var(--dim)}
+.tabs{justify-content:flex-start;gap:22px;border-bottom:1px solid var(--line);margin:14px 0 8px}
+button,input{color:var(--ink);font:inherit;background:var(--paper);border-radius:3px;border:1px solid var(--line)}
+button{cursor:pointer;padding:4px 11px;line-height:1.6}
+button:focus-visible,input:focus-visible,.scroll:focus-visible,a:focus-visible{outline:2px solid var(--direct);outline-offset:3px}
+button:hover{color:var(--direct);border-color:var(--direct)}
+.tabs button{border:0;border-radius:0;border-bottom:3px solid transparent;padding:9px 1px 7px;font-weight:700;color:var(--dim)}
+.tabs button[aria-pressed=true]{border-bottom-color:var(--lan);color:var(--lan)}
+.tabs button:hover{border-bottom-color:var(--direct)}
+#diagram{display:block;width:100%;height:auto;background:#fff;font:18px "Times New Roman","SimSun",serif}
+#diagram text{fill:var(--ink)}
+#diagram .node{stroke:#717b7e;fill:white;stroke-width:1.4;rx:7}
+#diagram .head{font-size:21px;font-weight:bold}
+#diagram .sub{font-size:17px;fill:var(--dim)}
+#diagram .scope{fill:white;stroke:#919a9e;stroke-width:1.3;stroke-dasharray:7 5;rx:11}
+#diagram .segment{stroke-linejoin:round;stroke-linecap:round;fill:none;stroke-width:2.8}
+#diagram .coord{stroke-width:1.7;stroke-dasharray:6 5}
+#diagram .label{font-weight:700;paint-order:stroke;stroke:white;stroke-width:7px;stroke-linejoin:round}
+figcaption{font-size:15px;text-align:center;margin:0 0 18px}
+#compact{display:none}
+.row{margin-bottom:8px}
+.tools{gap:8px;font-size:14px}
+.inputs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:16px}
+label{display:block;color:var(--dim);font-size:15px}
+input{width:100%;font-size:18px;display:block;margin-top:4px;padding:5px 10px;font-variant-numeric:tabular-nums}
+input:invalid{border-color:var(--relay)}
+.note{font-size:14px;margin:8px 0 12px}
+#warning{color:var(--relay);font-weight:700;margin:8px 0}
+#warning:empty{display:none}
+#summary{border-left:3px solid var(--lan);padding:1px 0 1px 12px;margin:16px 0 17px}
+table{width:100%;border-collapse:collapse;border-top:1.6px solid var(--ink);border-bottom:1.6px solid var(--ink);font-variant-numeric:tabular-nums}
+caption{text-align:center;padding-bottom:9px}
+th,td{padding:7px 8px;text-align:right;white-space:nowrap}
+th:first-child{text-align:left}
+th small{font-weight:400;display:block;color:var(--dim);font-size:14px}
+thead{border-bottom:1px solid var(--dim)}
+tbody th{font-weight:400}
+tbody tr.active *{font-weight:700;color:var(--lan)}
+tbody tr.active th::before{content:"▸ ";font-family:Arial,sans-serif}
+td.over,tbody tr.active .over{color:var(--relay)}
+.scroll{overflow-x:auto;margin-bottom:8px}
+details{border-top:1px solid var(--line);padding-top:12px;color:var(--dim);font-size:15px}
+summary{cursor:pointer;font-weight:bold}
+details p{margin:7px 0}
+footer{margin-top:18px;color:var(--dim);font-size:14px}
+@media(max-width:850px){
+ main{padding:16px 18px 36px}
+ .inputs{grid-template-columns:repeat(3,minmax(0,1fr));gap:11px}
+ .tabs{gap:8px 16px}
+}
+@media(max-width:700px){
+ #diagram{display:none}
+ #compact{display:block;margin:15px 0 10px;line-height:1.8}
+ #compact b{color:var(--lan)}
+ #compact p+p b{color:var(--direct)}
+ figcaption{text-align:left}
+ .tabs{display:grid;grid-template-columns:1fr 1fr;gap:3px 12px;font-size:15px}
+ .inputs{grid-template-columns:1fr 1fr}
+ .scroll table{font-size:15px}
+ .scroll th:first-child{position:sticky;left:0;background:white;border-right:1px solid var(--line)}
+ header{font-size:14px;gap:6px}
+ th,td{padding:6px}
+}
+@media print{main{padding:0}header a,.tools,.tabs button[aria-pressed=false]{display:none}#diagram{display:block}#compact{display:none}.scroll{overflow:visible}table,figure,.inputs{break-inside:avoid}th,td{font-size:11pt;padding:3px}footer{margin-top:8px}}
+</style>
+</head>
+<body>
+<main>
+<header><b>Fielddeck</b><a href="../networking.md">返回组网规划</a></header>
+<h1>同一台 PC，哪些数据要经过公网？</h1>
+<p class="desc">PC 和主机 A 在同一局域网，主机 B 在异地。切换入口和传输路径，比较两地的出口占用与中继流量。</p>
+<div class="tabs" role="group" aria-label="选择传输方案">
+  <button type="button" data-mode="direct" aria-pressed="true">本地入口 · 异地直连</button>
+  <button type="button" data-mode="relay" aria-pressed="false">本地入口 · 异地中继</button>
+  <button type="button" data-mode="cloud" aria-pressed="false">全部经公网中继</button>
+  <button type="button" data-mode="far" aria-pressed="false">从异地 B 进入</button>
+</div>
+<figure>
+<svg id="diagram" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 296" role="img" aria-labelledby="chartTitle chartDesc">
+<title id="chartTitle">主机 A 和 B 到 PC 的路径</title>
+<desc id="chartDesc"></desc>
+<defs id="marks"></defs>
+<rect class="scope" x="12" y="11" width="518" height="272"/>
+<text x="32" y="44" class="head">站点 A</text>
+<text x="124" y="44" class="sub">同一局域网</text>
+<text x="706" y="44" class="head" text-anchor="middle">公网</text>
+<text x="978" y="44" class="head" text-anchor="middle">站点 B</text>
+<g text-anchor="middle">
+  <rect class="node" x="40" y="95" width="120" height="94"/>
+  <text class="head" x="100" y="134">PC</text><text class="sub" x="100" y="163">浏览器</text>
+  <rect class="node" x="324" y="95" width="174" height="94"/>
+  <text class="head" x="411" y="134">本地主机</text><text id="anode" class="sub" x="411" y="163"></text>
+  <rect class="node" x="635" y="95" width="142" height="94"/>
+  <text id="cnode" class="head" x="706" y="134"></text><text id="cnote" class="sub" x="706" y="163"></text>
+  <rect class="node" x="904" y="95" width="148" height="94"/>
+  <text class="head" x="978" y="134">远端主机</text><text id="bnode" class="sub" x="978" y="163"></text>
+</g>
+<g id="paths" text-anchor="middle"></g>
+</svg>
+<div id="compact"></div>
+<figcaption id="route-note"></figcaption>
+</figure>
+<section aria-labelledby="params">
+<div class="row">
+<h2 id="params">业务负载</h2>
+<div class="tools"><button type="button" id="local">只看 A</button><button type="button" id="reset">恢复示例</button></div>
+</div>
+<div class="inputs">
+<label>本地 A 流量 (Mb/s)<input id="a" type="number" min="0" max="1000000" step="any" value="12.528" required></label>
+<label>异地 B 流量 (Mb/s)<input id="b" type="number" min="0" max="1000000" step="any" value="1.642" required></label>
+<label>持续时间 (h)<input id="hours" type="number" min="0.001" max="8760" step="any" value="1" required></label>
+<label>A 可用上行 (Mb/s)<input id="capA" type="number" min="0" max="1000000" step="any" placeholder="选填"></label>
+<label>B 可用上行 (Mb/s)<input id="capB" type="number" min="0" max="1000000" step="any" placeholder="选填"></label>
+</div>
+<p class="note">默认值分别取自一次局域网 1080p 和一次 FRP 540p 的四窗整页实测。两个站点并发运行是试算情境。可把同站点的多路实际吞吐量相加后填入。</p>
+<p id="warning" role="alert"></p>
+</section>
+<div id="results">
+<p id="summary" aria-live="polite"></p>
+<div class="scroll" role="region" aria-label="方案对照表，可横向滚动" tabindex="0">
+<table>
+<caption id="caption">表 1　两地公网带宽与中继流量</caption>
+<thead><tr><th scope="col">方案</th><th scope="col">A 上行<small>Mb/s</small></th><th scope="col">A 下行<small>Mb/s</small></th><th scope="col">B 上行<small>Mb/s</small></th><th scope="col">B 下行<small>Mb/s</small></th><th scope="col">中继出站<small>GB</small></th><th scope="col">中继进出合计<small>GB</small></th></tr></thead>
+<tbody id="rows"></tbody>
+</table>
+</div>
+</div>
+<details>
+<summary>计算口径和适用范围</summary>
+<p>表中 A 和 B 的上下行均指各站点的公网边界。只计发送到一台 PC 的业务数据，包含示例中实测的 TLS 下行。未计反向指令、信令、隧道外层封装、重传及中继可能改变的编码。没有多客户端复用或转码。</p>
+<p>十进制流量 (GB) = 速率 (Mb/s) × 小时数 × 0.45。每中继一份业务数据，服务器收到一份再送出一份。表中进出合计与实际云厂商账单可能不同。可用上行请填实测剩余带宽，超出时仍显示需求量。</p>
+<p>“从异地 B 进入”假定 A 先直连 B，再由 B 直连 PC。这种情况下没有公共中继费用，A 的本地流量依然跨网两次。图中虚线代表可选的协调，实线代表业务数据。直连成功与时延都需要另行实测。</p>
+</details>
+<footer>数据依据　<a href="video-summary.json">视频实测统计</a>　·　<a href="../networking.md">测试条件与局限</a>　·　离线计算，无需连接设备</footer>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const fields=['a','b','hours','capA','capB'].map($);
+const names={direct:'A 入口，B 直连',relay:'A 入口，B 中继',cloud:'全部经公网中继',far:'B 入口，两段直连'};
+const modes=Object.keys(names);
+const ns='http://www.w3.org/2000/svg';
+const colors={lan:'#006d62',direct:'#245884',relay:'#984518',coord:'#596367'};
+let mode='direct';
+function put(tag,attrs,parent,text){
+  const el=document.createElementNS(ns,tag);
+  for(const key in attrs)el.setAttribute(key,attrs[key]);
+  if(text!=null)el.textContent=text;
+  parent.append(el);
+  return el;
+}
+for(const [id,color] of Object.entries(colors)){
+  const marker=put('marker',{id:'m'+id,viewBox:'0 0 10 10',markerWidth:'4.6',markerHeight:'4.6',refX:9,refY:5,orient:'auto-start-reverse'},$('marks'));
+  put('path',{d:'M 0 0 L 10 5 L 0 10 z',fill:color},marker);
+}
+const number=(n,dp=3)=>n!==0&&Math.abs(n)<10**(-dp)?'<'+(10**(-dp)).toFixed(dp):Number(n.toFixed(dp)).toString();
+const gb=n=>n>0&&n<.01?'<0.01':n.toFixed(2);
+function accounting(a,b,h){
+  const total=a+b;
+  // A up, A down, B up, B down, and the intermediary's outbound rate.
+  const rates={direct:[0,b,b,0,0],relay:[0,b,b,0,b],cloud:[a,total,b,0,total],far:[a,total,total,a,0]};
+  return Object.fromEntries(modes.map(k=>{
+    const [au,ad,bu,bd,out]=rates[k];
+    return [k,[au,ad,bu,bd,out*h*.45,out*h*.90]];
+  }));
+}
+function arrow(kind,d,x,y,text){
+  const attr={d,stroke:colors[kind],class:'segment '+kind};
+  if(kind!=='coord')attr['marker-end']='url(#m'+kind+')';
+  put('path',attr,$('paths'));
+  const label=put('text',{x,y,class:'label'},$('paths'),text);
+  label.style.fill=colors[kind];
+}
+function draw(a,b){
+  const direct=mode==='direct',relay=mode==='relay',cloud=mode==='cloud',far=mode==='far',near=direct||relay;
+  const total=a+b;
+  const rate=n=>n>=1000?number(n/1000,2)+' Gb/s':number(n)+' Mb/s';
+  $('paths').replaceChildren();
+  $('anode').textContent=near?'主机 A · 本地入口':'主机 A';
+  $('bnode').textContent=far?'主机 B · 入口':'主机 B';
+  $('cnode').textContent=cloud||relay?'中继节点':'协调节点';
+  $('cnote').textContent=cloud?'统一入口':relay?'仅转发 B':'仅信令，可选';
+  if(near&&total>0)arrow('lan','M323 142 H162',242,126,rate(total));
+  if(near)put('text',{x:242,y:169,class:'sub'},$('paths'),'含 A '+rate(a));
+  if(direct||far){
+    arrow('coord','M499 142 H634',566,126,'登记');
+    arrow('coord','M778 142 H903',840,126,'登记');
+  }
+  if(direct&&b>0)arrow('direct','M978 190 V238 H411 V191',696,231,'B 直连 A　'+rate(b));
+  if(!far&&!direct&&b>0)arrow('relay','M903 142 H778',840,126,rate(b));
+  if(relay&&b>0)arrow('relay','M634 142 H499',566,126,rate(b));
+  if(cloud){
+    if(a>0)arrow('relay','M499 142 H634',566,126,rate(a));
+    if(total>0)arrow('relay','M706 190 V240 H100 V191',403,233,'公网返回 PC　'+rate(total));
+  }
+  if(far){
+    if(a>0)arrow('direct','M411 190 V222 H945 V191',693,215,'A 上传到 B　'+rate(a));
+    if(total>0)arrow('direct','M1005 190 V264 H100 V191',552,257,'B 返回 PC　'+rate(total));
+  }
+  const routeA=a===0?'无业务':near?'A → PC，留在局域网':cloud?'A → 公网中继 → PC':'A → B → PC';
+  const routeB=b===0?'无业务':direct?'B → A → PC':relay?'B → 公网中继 → A → PC':cloud?'B → 公网中继 → PC':'B → PC';
+  $('chartDesc').textContent='本地 '+routeA+'。异地 '+routeB+'。';
+  $('compact').replaceChildren();
+  for(const [src,route,val] of [['A',routeA,a],['B',routeB,b]]){
+    const p=document.createElement('p'),tag=document.createElement('b');
+    tag.textContent=src+' · '+rate(val)+'　';
+    p.append(tag,route);
+    $('compact').append(p);
+  }
+  const notes={
+    direct:'本地业务留在 A。B 的数据经过两地公网链路，协调节点只参与建连。',
+    relay:'本地业务留在 A。B 无法直连时，仅把异地数据交给中继。',
+    cloud:'本地业务与异地业务都经中继。A 的数据先上传，再回到同一局域网。',
+    far:'B 汇总两地的数据。两段均可直连，A 的业务仍绕行异地。'
+  };
+  $('route-note').textContent='图 1　'+(a===0&&b===0?'当前没有业务流量。':b===0&&near?'仅 A 的业务在局域网内传输。':a===0?'仅 B 向 PC 提供数据。':notes[mode]);
+}
+function render(){
+  for(const el of document.querySelectorAll('[data-mode]'))el.setAttribute('aria-pressed',String(el.dataset.mode===mode));
+  const valid=fields.every(el=>el.validity.valid);
+  $('results').hidden=!valid;
+  document.querySelector('figure').hidden=!valid;
+  if(!valid){
+    $('warning').textContent='请填写有效数值。速率范围为 0 至 1,000,000 Mb/s，时长范围为 0.001 至 8,760 小时。';
+    return;
+  }
+  const [a,b,h,capA,capB]=fields.map(el=>el.value===''?Infinity:el.valueAsNumber);
+  const data=accounting(a,b,h);
+  draw(a,b);
+  $('rows').replaceChildren();
+  for(const k of modes){
+    const tr=document.createElement('tr');
+    const title=document.createElement('th');
+    title.scope='row';
+    title.textContent=names[k];
+    tr.dataset.row=k;
+    tr.append(title);
+    if(k===mode)tr.className='active';
+    data[k].forEach((n,i)=>{
+      const td=document.createElement('td');
+      const over=i===0&&n>capA||i===2&&n>capB;
+      td.textContent=(i>=4?gb(n):number(n))+(over?' ↑':'');
+      if(over){td.className='over';td.title='超过可用上行';}
+      tr.append(td);
+    });
+    $('rows').append(tr);
+  }
+  const [au,ad,bu,bd,out]=data[mode];
+  const issues=[];
+  if(au>capA)issues.push('A 还需 '+number(au-capA)+' Mb/s 上行');
+  if(bu>capB)issues.push('B 还需 '+number(bu-capB)+' Mb/s 上行');
+  $('warning').textContent=issues.length?'已选方案超出上行预算，'+issues.join('，')+'。表中 ↑ 表示超出预算。':Number.isFinite(capA)||Number.isFinite(capB)?'已选方案在已填写的上行预算内。表中 ↑ 表示超出预算。':'';
+  const amount=a*h*.45;
+  const localEffect=a===0?'当前没有本地业务。':au===0?'本地直连使 A 的公网上传和下载各减少 '+gb(amount)+' GB。':'本地业务在 A 产生 '+gb(amount)+' GB 公网上传和等量下载。';
+  $('summary').textContent='按 '+number(h)+' 小时计算，所选方案的中继出站为 '+gb(out)+' GB。'+localEffect;
+  $('caption').textContent='表 1　公网带宽需求与 '+number(h)+' 小时的中继流量';
+}
+document.querySelectorAll('[data-mode]').forEach(el=>el.addEventListener('click',()=>{mode=el.dataset.mode;render()}));
+fields.forEach(el=>el.addEventListener('input',render));
+$('local').onclick=()=>{$('b').value='0';render()};
+$('reset').onclick=()=>{fields.forEach(el=>{el.value=el.defaultValue});mode='direct';render()};
+render();
+</script>
+</body>
+</html>

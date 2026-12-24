@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+.venv/
+node_modules/
+*.sqlite3*
+.env
+*.key
+*.crt
+*.pem
+access-token
+initial-password
+.runtime/
+.test-results/
+*.log
+.pytest_cache/
+build/

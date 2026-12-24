@@ -1,0 +1,17 @@
+:root{color-scheme:dark;--bg:#14171a;--line:#3b4249;--text:#e8ebed;--label:#b2bbc4;--field:#1c2024;--accent:#ef9a6b;--red:#f19e94}
+:root[data-theme=light]{color-scheme:light;--bg:#f8f9fa;--line:#c7cdd1;--text:#20272b;--label:#485058;--field:#fff;--red:#9c3b34}
+*{box-sizing:border-box}
+body{margin:0;min-height:100dvh;background:var(--bg);color:var(--text);font:14px/1.5 "Segoe UI","Microsoft YaHei UI",system-ui,sans-serif;display:grid;place-items:center}
+main{width:min(352px,100vw - 48px);padding:36px 0 7vh}
+header{font-weight:700;display:flex;align-items:center;gap:12px;font-size:24px;letter-spacing:-.8px;border-bottom:1px solid var(--line);padding-bottom:22px}
+header svg{width:34px;height:34px}
+h1{font-weight:620;font-size:19px;margin:24px 0 21px}
+label{display:block;margin:16px 0;color:var(--label);font-size:13px}
+input,button{font:inherit;border-radius:5px}
+input:not([type=checkbox]){display:block;width:100%;font-size:15px;border:1px solid var(--line);color:var(--text);background:var(--field);height:41px;margin-top:6px;padding:0 12px}
+input:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.remember{display:flex;align-items:center;gap:7px;cursor:pointer}
+input[type=checkbox]{width:15px;height:15px;accent-color:var(--accent);margin:0}
+button{display:block;width:100%;background:var(--accent);color:#251a12;font-weight:600;border:none;cursor:pointer;padding:10px;margin-top:22px}
+button:hover{background:#f6ad84}button:disabled{cursor:progress;opacity:.7}
+p{color:var(--label);font-size:13px}#error{min-height:20px;color:var(--red)}

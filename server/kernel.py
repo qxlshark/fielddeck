@@ -1,0 +1,243 @@
+"""Fielddeck kernel. The gateway owns identity and sockets, plugins own operations."""
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+import importlib
+import json
+import logging
+from pathlib import Path
+import re
+import socket
+import struct
+
+from aiohttp import WSMsgType
+
+PROJECT = Path(__file__).resolve().parents[1]
+VERSION = (PROJECT / 'VERSION').read_text(encoding='utf8').strip()
+LOG = logging.getLogger('fielddeck')
+IDENTIFIER = re.compile(r'[A-Za-z][A-Za-z0-9_.-]{0,63}')
+ROLES = ('viewer', 'operator', 'admin')
+
+
+class RequestError(Exception):
+    """Errors intentionally safe to display in a pane."""
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+@dataclass(frozen=True)
+class Operation:
+    owner: str
+    permission: str
+    handler: object
+    background: bool
+
+
+class PluginAPI:
+    """Registration is synchronous. Acquire resources only in startup callbacks."""
+    def __init__(self, kernel, name):
+        self.id = name
+        self.root = kernel.root
+        self.args = kernel.args
+        self.kernel = kernel
+
+    def capability(self, permission, roles=()):
+        if (not IDENTIFIER.fullmatch(permission) or permission in self.kernel.roles
+                or not permission.startswith(self.id + '.') or not set(roles) <= set(ROLES)):
+            raise ValueError(f'Invalid or duplicate capability {permission}')
+        self.kernel.roles[permission] = frozenset((*roles, 'admin'))
+        self.kernel.plugins[self.id].append(permission)
+
+    def _guard(self, permission):
+        if permission not in self.kernel.plugins[self.id]:
+            raise ValueError(f'{self.id}: undeclared capability {permission}')
+
+    def operation(self, name, permission, handler, *, background=False):
+        self._guard(permission)
+        if not IDENTIFIER.fullmatch(name) or name in self.kernel.ops or name in {'auth', 'hello', 'error'}:
+            raise ValueError(f'Invalid or duplicate operation {name}')
+        self.kernel.ops[name] = Operation(self.id, permission, handler, background)
+
+    def stream(self, path, permission, handler):
+        """Register a dedicated authenticated WebSocket. Use request['track'](ws)."""
+        self._guard(permission)
+        if not re.fullmatch(r'/[a-z][a-z0-9/-]*', path) or path in self.kernel.streams or path in {'/ws', '/login'}:
+            raise ValueError(f'Invalid or duplicate stream {path}')
+        self.kernel.streams[path] = Operation(self.id, permission, handler, False)
+
+    def packet(self, metadata, payload):
+        """Frame a typed-array sample for authenticated peers that opted in.
+
+        Packet ownership is determined by the registering plugin. Align the
+        start of the payload for zero-copy JS typed views, up to float64.
+        """
+        if not isinstance(metadata, dict) or not isinstance(payload, (bytes, bytearray, memoryview)):
+            raise TypeError('Expected a metadata dictionary and a binary buffer')
+        header = json.dumps({'plugin': self.id, 'meta': metadata}, ensure_ascii=False,
+                            separators=(',', ':'), allow_nan=False).encode('utf-8')
+        if len(header) > 65536 or memoryview(payload).nbytes > 8 * 1024 * 1024:
+            raise ValueError('Plugin packet too large')
+        return b''.join((struct.pack('<4sI', b'FDP1', len(header)), header,
+                         bytes(-len(header) % 8), payload))
+
+    def on(self, event, fn):
+        self.kernel.hooks[event].append((self.id, fn))
+
+    def metadata(self, *, hello=None, health=None):
+        if hello:
+            self.kernel.hello_data[self.id] = hello
+        if health:
+            self.kernel.health_data[self.id] = health
+
+
+class Kernel:
+    def __init__(self, args):
+        self.args, self.root = args, args.root.resolve(strict=True)
+        self.roles, self.plugins, self.ops, self.streams = {}, {}, {}, {}
+        self.hooks = {name: [] for name in ('startup', 'shutdown', 'connect', 'disconnect')}
+        self.hello_data, self.health_data = {}, {}
+        self.clients = set()
+
+    def install(self, name, setup=None):
+        if not re.fullmatch(r'[a-z][a-z0-9_]{0,30}', name) or name in self.plugins:
+            raise ValueError(f'Invalid or duplicate plugin {name}')
+        if setup is None:
+            setup = importlib.import_module('plugins.' + name).setup
+        self.plugins[name] = []
+        setup(PluginAPI(self, name))
+        if not self.plugins[name]:
+            raise ValueError(f'{name} must declare at least one capability')
+
+    def allowed(self, user, permission):
+        return user.role in self.roles.get(permission, ())
+
+    def enabled(self, user):
+        return {name: [p for p in perms if self.allowed(user, p)]
+                for name, perms in self.plugins.items() if any(self.allowed(user, p) for p in perms)}
+
+    def bootstrap(self, user):
+        return dict(version=VERSION, apiVersion=1, hostname=socket.gethostname(), hostId='local',
+                    user={'name': user.username, 'role': user.role}, plugins=self.enabled(user))
+
+    def metadata(self, user, *, health=False):
+        ext = {}
+        for name in self.enabled(user):
+            if name in self.hello_data:
+                ext[name] = self.hello_data[name]()
+            if health and name in self.health_data:
+                ext.setdefault(name, {}).update(self.health_data[name]())
+        return ext
+
+    async def emit(self, event, peer=None):
+        callbacks = self.hooks[event]
+        for name, fn in reversed(callbacks) if event in ('shutdown', 'disconnect') else callbacks:
+            if peer and name not in peer.plugins:
+                continue
+            try:
+                await (fn(peer) if peer else fn())
+            except Exception:
+                LOG.exception('Plugin %s: %s failed', name, event)
+                if event == 'startup':
+                    raise
+
+    async def shutdown(self):
+        await asyncio.gather(*(p.ws.close(code=1001, message=b'Shutdown') for p in tuple(self.clients)),
+                             return_exceptions=True)
+        await self.emit('shutdown')
+
+
+class Peer:
+    """Per-connection state is never shared between identities or browser tabs."""
+    def __init__(self, kernel, ws, user):
+        self.kernel, self.ws, self.user = kernel, ws, user
+        self.root, self.plugins = kernel.root, kernel.enabled(user)
+        self.send_lock = asyncio.Lock()
+        self.state, self.jobs, self.background = {}, set(), set()
+
+    def can(self, permission):
+        return self.kernel.allowed(self.user, permission)
+
+    def spawn(self, coro):
+        task = asyncio.create_task(coro)
+        self.jobs.add(task)
+        def done(t):
+            self.jobs.discard(t)
+            if not t.cancelled() and (error := t.exception()) is not None:
+                LOG.error('Connection job failed: %s', type(error).__name__)
+        task.add_done_callback(done)
+        return task
+
+    async def send_text(self, text):
+        async with self.send_lock:
+            await asyncio.wait_for(self.ws.send_str(text), 5)
+
+    async def send_packet(self, packet):
+        async with self.send_lock:
+            await asyncio.wait_for(self.ws.send_bytes(packet), 5)
+
+    async def send(self, msg):
+        await self.send_text(json.dumps(msg, separators=(',', ':'), ensure_ascii=False, allow_nan=False))
+
+    async def error(self, req, code, message):
+        op, rid = req.get('op'), req.get('id')
+        await self.send(dict(op='error', request=op if isinstance(op, str) else None,
+                             id=rid if isinstance(rid, str) else None, code=code, message=message))
+
+    async def invoke(self, operation, req):
+        try:
+            result = await operation.handler(self, req)
+            if result is not None:
+                await self.send(dict(result, op=req['op'], id=req.get('id')))
+        except RequestError as exc:
+            await self.error(req, exc.code, str(exc))
+        except (ValueError, OSError, OverflowError, asyncio.TimeoutError) as exc:
+            reason = exc.strerror if isinstance(exc, OSError) else str(exc)
+            await self.error(req, 'invalid', reason or '请求超时或操作失败')
+        except Exception:
+            LOG.exception('Operation %s failed', req['op'])
+            await self.error(req, 'internal', '插件执行失败，请检查服务日志')
+
+    async def dispatch(self, req):
+        name = req.get('op')
+        operation = self.kernel.ops.get(name) if isinstance(name, str) else None
+        if not operation:
+            return await self.error(req, 'unknown', '操作不可用')
+        if not self.can(operation.permission):
+            return await self.error(req, 'forbidden', '当前账号没有此操作权限')
+        if 'id' in req and (not isinstance(req['id'], str) or len(req['id']) > 128):
+            return await self.error(req, 'invalid', '请求标识无效')
+        if operation.background:
+            if len(self.background) >= 16:
+                return await self.error(req, 'busy', '并发操作过多，请稍后重试')
+            job = self.spawn(self.invoke(operation, req))
+            self.background.add(job)
+            job.add_done_callback(self.background.discard)
+        else:
+            await self.invoke(operation, req)
+
+    async def run(self):
+        self.kernel.clients.add(self)
+        try:
+            await self.send({'op': 'hello', **self.kernel.bootstrap(self.user),
+                             'extensions': self.kernel.metadata(self.user)})
+            await self.kernel.emit('connect', self)
+            async for frame in self.ws:
+                if frame.type != WSMsgType.TEXT:
+                    continue
+                try:
+                    obj = json.loads(frame.data)
+                    if not isinstance(obj, dict):
+                        raise ValueError()
+                except (ValueError, RecursionError):
+                    await self.error({}, 'invalid', '需要 JSON 对象')
+                    continue
+                await self.dispatch(obj)
+        finally:
+            self.kernel.clients.discard(self)
+            await self.kernel.emit('disconnect', self)
+            jobs = list(self.jobs)
+            for job in jobs:
+                job.cancel()
+            await asyncio.gather(*jobs, return_exceptions=True)

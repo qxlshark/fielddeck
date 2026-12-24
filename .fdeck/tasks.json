@@ -1,0 +1,24 @@
+{
+  "tasks": [
+    {
+      "title": "检查工作目录磁盘空间",
+      "description": "显示当前文件系统的容量、用量与剩余空间。",
+      "type": "bash",
+      "command": "df -h ."
+    },
+    {
+      "title": "ROS 2 环境",
+      "requires": "ros2.read",
+      "description": "显示当前终端的 ROS 发行版与通信域。",
+      "type": "bash",
+      "command": "printf 'ROS_DISTRO=%s\\nROS_DOMAIN_ID=%s\\n' \"${ROS_DISTRO:-unknown}\" \"${ROS_DOMAIN_ID:-0}\""
+    },
+    {
+      "title": "列出 ROS 2 话题",
+      "requires": "ros2.read",
+      "description": "查看当前 ROS 域中的话题及消息类型。",
+      "type": "bash",
+      "command": "ros2 topic list -t"
+    }
+  ]
+}

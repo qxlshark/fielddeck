@@ -1,0 +1,87 @@
+.rv-files {
+  --code-comment:#8baf94;--code-keyword:#c6a7df;--code-function:#a6d2f1;
+  --code-string:#e9b599;--code-number:#b5d895;--code-type:#76c5b7;--code-select:#2f4a61;
+  --code-ground:#181c20;--folder:#d7b97f;
+  display:flex;flex:1;flex-direction:column;min-height:0;min-width:0;overflow:hidden;
+  color:var(--text);font:12px/1.45 var(--sans);
+}
+:root[data-theme=light] .rv-files {
+  --code-comment:#51805a;--code-keyword:#854887;--code-function:#175c88;--code-string:#a34023;
+  --code-number:#546b2d;--code-type:#0d7365;--code-select:#c6def6;--code-ground:#fff;--folder:#99702a;
+}
+.rv-files .rv-files-bar,.rv-files .file-status,.rv-files .rv-file-notice {
+  display:flex;align-items:center;flex:none;gap:5px;padding:4px 7px;border-bottom:1px solid var(--line2);
+}
+.rv-files .file-tool {
+  flex:none;display:grid;place-items:center;border:0;padding:5px;border-radius:3px;
+  background:transparent;color:var(--muted);
+}
+.rv-files .file-tool:enabled:hover {background:var(--raised);color:var(--title)}
+.rv-files .file-tool:last-child:enabled {color:var(--accent)}
+.rv-files .rv-path,.rv-files .rv-entry-name,.rv-files .file-status span {
+  min-width:0;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;
+}
+.rv-files .rv-path {flex:1;font:12px var(--mono);color:var(--text);user-select:all}
+.rv-files .file-dirty {flex:none;color:var(--accent);font-size:10px}
+.rv-files .rv-file-content {display:flex;min-height:0;flex:1;overflow:hidden}
+.rv-files .file-list {min-width:0;flex:1;overflow:auto;scrollbar-width:thin;padding:4px 0}
+.rv-files .with-editor .file-list {
+  flex:0 0 clamp(160px,24%,265px);border-right:1px solid var(--line);background:var(--side);
+}
+.rv-files .rv-file-entry {
+  display:flex;align-items:center;width:100%;padding:5px 10px;gap:8px;
+  border:0;color:var(--text);background:transparent;text-align:left;
+}
+.rv-files .rv-file-entry:hover {background:var(--raised);color:var(--title)}
+.rv-files .rv-file-entry[aria-current] {background:var(--tint);color:var(--accent)}
+.rv-files .rv-file-entry:focus-visible {outline-offset:-2px}
+.rv-files .rv-folder-icon,.rv-files .rv-file-icon {display:flex;flex:none;color:var(--muted)}
+.rv-files .rv-folder-icon {color:var(--folder)}
+.rv-files .rv-entry-name {flex:1}
+.rv-files .rv-file-entry small {font:11px var(--mono);color:var(--muted)}
+.rv-files .with-editor .rv-file-entry small {display:none}
+.rv-files .file-empty {margin:12px;color:var(--muted)}
+.rv-files .rv-file-notice {
+  color:var(--red);background:var(--redbg);padding:6px 10px;overflow:auto;max-height:42%;overflow-wrap:anywhere;
+}
+.rv-files .rv-file-notice button {
+  border:0;white-space:nowrap;background:none;color:inherit;text-decoration:underline;flex:none;
+}
+.rv-files .file-status {
+  gap:14px;border-bottom:none;border-top:1px solid var(--line2);color:var(--muted);font-size:11px;
+}
+.rv-files .file-status span:first-child {margin-right:auto;flex-shrink:0;max-width:60%}
+.rv-files .file-status span:last-child {font-family:var(--mono);white-space:pre}
+.rv-files .rv-text-preview {flex:1;min-width:0;background:var(--code-ground)}
+.rv-files .cm-editor {height:100%;font-size:13px;color:var(--title)}
+.rv-files .cm-editor.cm-focused {outline:none}
+.rv-files .cm-editor .cm-scroller {font-family:var(--mono);line-height:1.58;overflow:auto}
+.rv-files .cm-editor .cm-content {padding:7px 0;caret-color:var(--title)}
+.rv-files .cm-editor .cm-line {padding:0 9px}
+.rv-files .cm-editor .cm-gutters {
+  border-right:1px solid var(--line2);background:var(--code-ground);color:var(--faint);
+}
+.rv-files .cm-editor .cm-lineNumbers .cm-gutterElement {padding:0 8px;min-width:36px}
+.rv-files .cm-editor .cm-cursor {border-color:var(--title)}
+.rv-files .cm-editor .cm-activeLine,.rv-files .cm-editor .cm-activeLineGutter {background:var(--raised)}
+.rv-files .cm-editor .cm-activeLineGutter {color:var(--title)}
+.rv-files .cm-editor .cm-selectionLayer .cm-selectionBackground,
+.rv-files .cm-editor.cm-focused .cm-selectionLayer .cm-selectionBackground,
+.rv-files .cm-editor .cm-content ::selection {background:var(--code-select)}
+.rv-files .cm-editor .cm-matchingBracket,.rv-files .cm-editor .cm-searchMatch {background:var(--tint);outline:1px solid var(--accent)}
+.rv-files .cm-editor .cm-panels {background:var(--side);color:var(--text);border-color:var(--line)}
+.rv-files .cm-editor .cm-panel {font:12px var(--sans)}
+.rv-files .cm-editor .cm-panel button,.rv-files .cm-editor .cm-textfield {
+  background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:3px;padding:3px 6px;
+}
+.rv-files .cm-editor .cm-panel button:hover {background:var(--raised)}
+.rv-files .cm-editor .cm-panel input {max-width:90%}
+.pane-body[data-detail=summary] .rv-files .with-editor .file-list,
+.pane-body[data-detail=summary] .rv-files .rv-file-entry small,
+.pane-body[data-detail=summary] .rv-files .file-status span:not(:first-child) {display:none}
+.pane-body[data-detail=summary] .rv-files .file-status {padding:2px 8px}
+.pane-body[data-detail=summary] .rv-files .file-status span:first-child {max-width:100%}
+.pane-body[data-detail=summary] .rv-files .rv-files-bar {padding:2px 4px;gap:2px}
+.pane-body[data-detail=summary] .rv-files .cm-editor {font-size:12px}
+.pane-body[data-detail=summary] .rv-files .rv-file-notice {flex-wrap:wrap}
+.pane-body[data-detail=summary] .rv-files .rv-file-entry {padding:4px 8px}

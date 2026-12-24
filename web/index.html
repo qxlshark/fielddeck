@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#171a1e">
+  <title>Fielddeck · 设备工作台</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23f19361'/%3E%3Cpath d='m6 10 10-5 10 5-10 5z' fill='%2324201f'/%3E%3Cpath d='m6 15 10 5 10-5M6 20l10 5 10-5' fill='none' stroke='%2324201f' stroke-width='3'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./styles.css"><link rel="stylesheet" href="./shell.css">
+  <link rel="stylesheet" href="./workspace.css"><link rel="stylesheet" href="./command-palette.css">
+  <link rel="stylesheet" href="./floating.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+<div class="frame">
+  <div id="sidebar-edge" aria-hidden="true"></div>
+  <aside id="sidebar" aria-label="工作站导航" inert>
+    <div class="brand"><div id="mark"></div><div><strong>Fielddeck</strong><small>设备工作台</small></div></div>
+    <div class="side-scroller">
+      <div class="group-label">当前标签页的画布</div>
+      <nav id="presets" aria-label="画布"></nav>
+      <div class="group-label tools-label">工具</div>
+      <nav id="tools" aria-label="工作站工具"></nav>
+    </div>
+    <div class="side-bottom"><div class="host-icon"></div><div><b id="host-name">Fielddeck</b><small id="host-meta"></small></div><i id="host-light" class="dot"></i></div>
+  </aside>
+  <header class="topbar">
+    <div class="workspace-tabs"><button id="sidebar-btn" class="iconbtn" title="工作站导航（也可悬停左边缘）" aria-label="工作站导航" aria-controls="sidebar" aria-expanded="false"></button><div id="tabs" role="tablist" aria-label="工作区标签页"></div><button id="new-tab" class="iconbtn" aria-label="新建标签页" title="新建标签页"></button><span id="mode" class="mode-tag" hidden></span></div>
+    <div class="top-tools"><span class="connection"><i id="connect-light" class="dot"></i><span id="connection">正在连接</span></span><button id="auth-btn" class="top-action"></button><i class="rule"></i><button class="quiet-button" id="commands-btn" aria-label="命令面板" title="命令面板（Ctrl+Shift+P）"></button><button class="quiet-button" id="theme" aria-label="切换深浅色"></button><button class="add-button" id="add-pane"></button><span id="plugin-tools"></span></div>
+  </header>
+  <main>
+    <div id="canvas" role="tabpanel" tabindex="-1" aria-label="可拆分工作区"></div>
+    <div id="floating-layer" aria-label="浮动窗口层"></div>
+    <div id="dock-overlay" hidden aria-hidden="true"></div>
+  </main>
+  <footer><div><span class="foot-protocol"><i class="dot"></i> <span id="protocol">Fielddeck</span></span><span id="domain"></span><i class="foot-line"></i><span id="stream-count">等待连接</span></div><div><span id="layout-status">布局已保存</span><i class="foot-line"></i><time id="clock"></time></div></footer>
+</div>
+<dialog id="dialog"><div class="dialog-head"><h2></h2><button class="iconbtn" id="dismiss" aria-label="关闭"></button></div><div id="dialog-body"></div></dialog>
+<div id="pane-menu" role="menu" hidden></div><div id="toast" role="status" hidden></div>
+</body></html>

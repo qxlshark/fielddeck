@@ -1,0 +1,18 @@
+[Unit]
+Description=Fielddeck %i
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=%h/fielddeck
+EnvironmentFile=-%h/.config/fielddeck/environment
+ExecStart=/bin/bash %h/fielddeck/scripts/serve.sh %i
+Restart=always
+RestartSec=3s
+TimeoutStopSec=8s
+KillSignal=SIGINT
+NoNewPrivileges=true
+UMask=0077
+
+[Install]
+WantedBy=default.target

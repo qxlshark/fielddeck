@@ -1,0 +1,166 @@
+#floating-layer {
+  position: absolute;
+  inset: 7px 8px 7px 9px;
+  pointer-events: none;
+  z-index: 10;
+  overflow: visible;
+}
+
+.pane.floating-pane {
+  position: absolute;
+  pointer-events: auto;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 42%), 0 2px 8px rgb(0 0 0 / 26%);
+  border-color: color-mix(in srgb, var(--line) 85%, var(--title) 15%);
+  transition: box-shadow .12s ease, opacity .12s ease;
+}
+
+:root[data-theme=light] .pane.floating-pane {
+  box-shadow: 0 12px 32px rgb(15 23 30 / 16%), 0 2px 8px rgb(15 23 30 / 8%);
+}
+
+.pane.floating-pane.focused {
+  border-color: color-mix(in srgb, var(--accent) 72%, var(--line));
+  box-shadow: 0 16px 40px rgb(0 0 0 / 52%), 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.pane.floating-pane.pinned {
+  border-top: 2px solid var(--accent);
+}
+
+.pane.floating-pane.folded {
+  height: 38px !important;
+  min-height: 38px !important;
+}
+
+.pane.floating-pane.dragging {
+  user-select: none;
+}
+
+.pane.floating-pane.dock-preview {
+  opacity: .55;
+  pointer-events: none;
+}
+
+.pane-actions button.pin {
+  display: none;
+}
+
+.pane.floating-pane .pane-actions button.pin {
+  display: grid;
+}
+
+.pane.floating-pane .pane-actions button.pin.active {
+  color: var(--accent);
+  background: var(--tint);
+}
+
+.pane.floating-pane .pane-actions button.close-float {
+  display: grid;
+}
+
+.pane-actions button.close-float {
+  display: none;
+}
+
+.pane.floating-pane .resize-handle {
+  position: absolute;
+  z-index: 5;
+  touch-action: none;
+}
+
+.pane.floating-pane.folded .resize-handle {
+  display: none;
+}
+
+.resize-handle.n  { top: -3px; left: 8px; right: 8px; height: 7px; cursor: ns-resize; }
+.resize-handle.s  { bottom: -3px; left: 8px; right: 8px; height: 7px; cursor: ns-resize; }
+.resize-handle.e  { right: -3px; top: 8px; bottom: 8px; width: 7px; cursor: ew-resize; }
+.resize-handle.w  { left: -3px; top: 8px; bottom: 8px; width: 7px; cursor: ew-resize; }
+.resize-handle.ne { top: -4px; right: -4px; width: 12px; height: 12px; cursor: nesw-resize; }
+.resize-handle.nw { top: -4px; left: -4px; width: 12px; height: 12px; cursor: nwse-resize; }
+.resize-handle.se { bottom: -4px; right: -4px; width: 12px; height: 12px; cursor: nwse-resize; }
+.resize-handle.sw { bottom: -4px; left: -4px; width: 12px; height: 12px; cursor: nesw-resize; }
+
+#dock-overlay {
+  position: fixed;
+  z-index: 2500;
+  pointer-events: none;
+  border-radius: var(--radius);
+  overflow: hidden;
+  border: 1.5px solid color-mix(in srgb, var(--accent) 80%, transparent);
+  background: color-mix(in srgb, var(--base) 38%, transparent);
+  backdrop-filter: blur(1px);
+}
+
+#dock-overlay svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+#dock-overlay .dock-zone {
+  fill: color-mix(in srgb, var(--panel) 25%, transparent);
+  stroke: color-mix(in srgb, var(--accent) 55%, var(--line));
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+  transition: fill .08s ease;
+}
+
+#dock-overlay .dock-zone.active {
+  fill: color-mix(in srgb, var(--accent) 34%, transparent);
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+#dock-overlay .dock-badge {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  padding: 5px 12px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--top) 92%, transparent);
+  border: 1px solid var(--accent);
+  color: var(--title);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 35%);
+}
+
+.canvas-empty-drop {
+  flex: 1;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 10px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+  padding: 20px;
+}
+
+.canvas-empty-drop .ico {
+  color: var(--accent);
+  opacity: .75;
+}
+
+.canvas-empty-drop small {
+  font-size: 11px;
+  color: var(--faint);
+}
+
+body.window-dragging {
+  user-select: none !important;
+  cursor: grabbing !important;
+}
+
+body.window-dragging iframe {
+  pointer-events: none;
+}
+
+@media(max-width:620px){
+  #floating-layer { inset: 5px 4px 4px 7px; }
+}

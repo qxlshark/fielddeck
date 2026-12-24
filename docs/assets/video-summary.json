@@ -1,0 +1,574 @@
+{
+  "before-lan": {
+    "size": [
+      640,
+      360
+    ],
+    "codec": [
+      "jpeg-base64"
+    ],
+    "profiles": [
+      "original"
+    ],
+    "seconds": 32.015,
+    "painted": 47,
+    "received": 47,
+    "ros_fps": 1.47,
+    "received_fps": 1.47,
+    "decoded_fps": null,
+    "painted_fps": 1.47,
+    "ros_payload_mbps": 0.36,
+    "camera_wire_message_mbps": 0.481,
+    "total_tls_mbps": 3.493,
+    "capture_to_ros_ms": {
+      "p50": 611.3,
+      "p95": 1100.33,
+      "p99": 1296.98,
+      "max": 1428.33
+    },
+    "capture_to_gateway_ms": {},
+    "matched_ros_to_browser_receive_ms": {
+      "p50": 35.25,
+      "p95": 86.54,
+      "p99": 113.62,
+      "max": 135.68
+    },
+    "matched_ros_frames": 47,
+    "browser_receive_to_submit_ms": {
+      "p50": 14.7,
+      "p95": 18.0,
+      "p99": 18.37,
+      "max": 18.6
+    },
+    "capture_to_browser_submit_ms": {
+      "p50": 683.81,
+      "p95": 1159.78,
+      "p99": 1397.68,
+      "max": 1486.2
+    },
+    "present_gap_ms": {
+      "p50": 640.45,
+      "p95": 1056.0,
+      "p99": 1328.92,
+      "max": 1392.1
+    },
+    "video_ws_roundtrip_ms": {},
+    "calibration_min_rtt_ms": [
+      3.039,
+      2.342
+    ],
+    "offset_start_end_ms": [
+      -13483.878,
+      -13488.313
+    ],
+    "median_speed_rad_s": 0.6
+  },
+  "before-frp": {
+    "size": [
+      640,
+      360
+    ],
+    "codec": [
+      "jpeg-base64"
+    ],
+    "profiles": [
+      "original"
+    ],
+    "seconds": 32.014,
+    "painted": 52,
+    "received": 52,
+    "ros_fps": 1.62,
+    "received_fps": 1.62,
+    "decoded_fps": null,
+    "painted_fps": 1.62,
+    "ros_payload_mbps": 0.386,
+    "camera_wire_message_mbps": 0.516,
+    "total_tls_mbps": 3.519,
+    "capture_to_ros_ms": {
+      "p50": 504.91,
+      "p95": 1168.3,
+      "p99": 1448.23,
+      "max": 1449.85
+    },
+    "capture_to_gateway_ms": {},
+    "matched_ros_to_browser_receive_ms": {
+      "p50": 59.11,
+      "p95": 95.99,
+      "p99": 128.21,
+      "max": 136.93
+    },
+    "matched_ros_frames": 51,
+    "browser_receive_to_submit_ms": {
+      "p50": 15.0,
+      "p95": 18.38,
+      "p99": 21.3,
+      "max": 23.6
+    },
+    "capture_to_browser_submit_ms": {
+      "p50": 584.24,
+      "p95": 1247.97,
+      "p99": 1554.99,
+      "max": 1585.27
+    },
+    "present_gap_ms": {
+      "p50": 508.8,
+      "p95": 1172.75,
+      "p99": 1476.7,
+      "max": 1520.5
+    },
+    "video_ws_roundtrip_ms": {},
+    "calibration_min_rtt_ms": [
+      2.691,
+      1.901
+    ],
+    "offset_start_end_ms": [
+      -13488.86,
+      -13492.739
+    ],
+    "median_speed_rad_s": 0.6
+  },
+  "after-lan": {
+    "size": [
+      1920,
+      1080
+    ],
+    "codec": [
+      "h264"
+    ],
+    "profiles": [
+      "lan"
+    ],
+    "seconds": 32.007,
+    "painted": 1726,
+    "received": 1920,
+    "ros_fps": 59.99,
+    "received_fps": 59.99,
+    "decoded_fps": null,
+    "painted_fps": 53.93,
+    "ros_payload_mbps": 11.812,
+    "camera_wire_message_mbps": 11.83,
+    "total_tls_mbps": 12.528,
+    "capture_to_ros_ms": {
+      "p50": 27.63,
+      "p95": 30.19,
+      "p99": 31.15,
+      "max": 33.2
+    },
+    "capture_to_gateway_ms": {
+      "p50": 27.67,
+      "p95": 30.47,
+      "p99": 39.88,
+      "max": 79.54
+    },
+    "matched_ros_to_browser_receive_ms": {
+      "p50": 5.38,
+      "p95": 7.85,
+      "p99": 19.8,
+      "max": 89.64
+    },
+    "matched_ros_frames": 1726,
+    "browser_receive_to_submit_ms": {
+      "p50": 8.7,
+      "p95": 16.9,
+      "p99": 18.4,
+      "max": 19.3
+    },
+    "capture_to_browser_submit_ms": {
+      "p50": 41.81,
+      "p95": 49.99,
+      "p99": 53.04,
+      "max": 121.63
+    },
+    "present_gap_ms": {
+      "p50": 17.7,
+      "p95": 22.74,
+      "p99": 36.0,
+      "max": 131.2
+    },
+    "video_ws_roundtrip_ms": {
+      "p50": 3.03,
+      "p95": 4.64,
+      "p99": 4.64,
+      "max": 4.64
+    },
+    "calibration_min_rtt_ms": [
+      2.184,
+      1.807
+    ],
+    "offset_start_end_ms": [
+      -13542.945,
+      -13547.378
+    ],
+    "median_speed_rad_s": 0.6
+  },
+  "after-frp": {
+    "size": [
+      960,
+      540
+    ],
+    "codec": [
+      "h264"
+    ],
+    "profiles": [
+      "wan"
+    ],
+    "seconds": 32.009,
+    "painted": 898,
+    "received": 961,
+    "ros_fps": 29.99,
+    "received_fps": 30.02,
+    "decoded_fps": null,
+    "painted_fps": 28.05,
+    "ros_payload_mbps": 1.503,
+    "camera_wire_message_mbps": 1.513,
+    "total_tls_mbps": 1.642,
+    "capture_to_ros_ms": {
+      "p50": 14.23,
+      "p95": 16.4,
+      "p99": 16.7,
+      "max": 17.26
+    },
+    "capture_to_gateway_ms": {
+      "p50": 14.24,
+      "p95": 16.55,
+      "p99": 16.89,
+      "max": 25.45
+    },
+    "matched_ros_to_browser_receive_ms": {
+      "p50": 27.87,
+      "p95": 55.09,
+      "p99": 63.49,
+      "max": 68.75
+    },
+    "matched_ros_frames": 898,
+    "browser_receive_to_submit_ms": {
+      "p50": 3.7,
+      "p95": 17.22,
+      "p99": 18.6,
+      "max": 19.7
+    },
+    "capture_to_browser_submit_ms": {
+      "p50": 50.07,
+      "p95": 76.38,
+      "p99": 83.32,
+      "max": 86.83
+    },
+    "present_gap_ms": {
+      "p50": 35.0,
+      "p95": 69.28,
+      "p99": 79.42,
+      "max": 92.0
+    },
+    "video_ws_roundtrip_ms": {
+      "p50": 73.77,
+      "p95": 89.73,
+      "p99": 89.73,
+      "max": 89.73
+    },
+    "calibration_min_rtt_ms": [
+      2.558,
+      1.982
+    ],
+    "offset_start_end_ms": [
+      -13548.153,
+      -13552.733
+    ],
+    "median_speed_rad_s": 0.6
+  },
+  "restricted-frp": {
+    "size": [
+      960,
+      540
+    ],
+    "codec": [
+      "h264"
+    ],
+    "profiles": [
+      "wan"
+    ],
+    "seconds": 32.004,
+    "painted": 907,
+    "received": 960,
+    "ros_fps": 30.0,
+    "received_fps": 30.0,
+    "decoded_fps": null,
+    "painted_fps": 28.34,
+    "ros_payload_mbps": 1.495,
+    "camera_wire_message_mbps": 1.504,
+    "total_tls_mbps": 1.633,
+    "capture_to_ros_ms": {
+      "p50": 14.14,
+      "p95": 15.38,
+      "p99": 15.94,
+      "max": 16.73
+    },
+    "capture_to_gateway_ms": {
+      "p50": 14.22,
+      "p95": 15.51,
+      "p99": 16.69,
+      "max": 23.34
+    },
+    "matched_ros_to_browser_receive_ms": {
+      "p50": 90.88,
+      "p95": 141.43,
+      "p99": 171.84,
+      "max": 188.93
+    },
+    "matched_ros_frames": 907,
+    "browser_receive_to_submit_ms": {
+      "p50": 5.1,
+      "p95": 17.2,
+      "p99": 18.5,
+      "max": 19.2
+    },
+    "capture_to_browser_submit_ms": {
+      "p50": 111.41,
+      "p95": 163.46,
+      "p99": 193.09,
+      "max": 205.53
+    },
+    "present_gap_ms": {
+      "p50": 30.8,
+      "p95": 78.62,
+      "p99": 113.86,
+      "max": 135.3
+    },
+    "video_ws_roundtrip_ms": {
+      "p50": 183.08,
+      "p95": 213.52,
+      "p99": 213.52,
+      "max": 213.52
+    },
+    "calibration_min_rtt_ms": [
+      2.015,
+      2.314
+    ],
+    "offset_start_end_ms": [
+      -13553.427,
+      -13557.99
+    ],
+    "median_speed_rad_s": 0.6
+  },
+  "desktop-lan": {
+    "size": [
+      1920,
+      1080
+    ],
+    "codec": [
+      "h264"
+    ],
+    "profiles": [
+      "lan"
+    ],
+    "seconds": 32.026,
+    "painted": 1614,
+    "received": 1879,
+    "ros_fps": 60.01,
+    "received_fps": 58.67,
+    "decoded_fps": 58.36,
+    "painted_fps": 50.4,
+    "ros_payload_mbps": 11.802,
+    "camera_wire_message_mbps": 11.568,
+    "total_tls_mbps": 12.258,
+    "capture_to_ros_ms": {
+      "p50": 27.94,
+      "p95": 31.46,
+      "p99": 32.81,
+      "max": 33.33
+    },
+    "capture_to_gateway_ms": {
+      "p50": 27.97,
+      "p95": 32.05,
+      "p99": 40.89,
+      "max": 102.06
+    },
+    "matched_ros_to_browser_receive_ms": {
+      "p50": 5.42,
+      "p95": 9.38,
+      "p99": 18.33,
+      "max": 82.13
+    },
+    "matched_ros_frames": 1614,
+    "browser_receive_to_submit_ms": {
+      "p50": 8.6,
+      "p95": 17.0,
+      "p99": 19.2,
+      "max": 142.6
+    },
+    "capture_to_browser_submit_ms": {
+      "p50": 42.47,
+      "p95": 51.37,
+      "p99": 69.38,
+      "max": 175.24
+    },
+    "present_gap_ms": {
+      "p50": 17.7,
+      "p95": 35.0,
+      "p99": 48.64,
+      "max": 1073.4
+    },
+    "video_ws_roundtrip_ms": {
+      "p50": 3.13,
+      "p95": 4.32,
+      "p99": 4.32,
+      "max": 4.32
+    },
+    "calibration_min_rtt_ms": [
+      2.842,
+      2.478
+    ],
+    "offset_start_end_ms": [
+      -13611.1,
+      -13615.188
+    ],
+    "median_speed_rad_s": 0.6
+  },
+  "unlimited-lan": {
+    "size": [
+      1920,
+      1080
+    ],
+    "codec": [
+      "h264"
+    ],
+    "profiles": [
+      "lan"
+    ],
+    "seconds": 32.013,
+    "painted": 1793,
+    "received": 7028,
+    "ros_fps": 219.91,
+    "received_fps": 219.54,
+    "decoded_fps": 219.54,
+    "painted_fps": 56.01,
+    "ros_payload_mbps": 24.546,
+    "camera_wire_message_mbps": 24.572,
+    "total_tls_mbps": 25.257,
+    "capture_to_ros_ms": {
+      "p50": 14.0,
+      "p95": 16.69,
+      "p99": 18.26,
+      "max": 24.26
+    },
+    "capture_to_gateway_ms": {
+      "p50": 14.02,
+      "p95": 17.09,
+      "p99": 27.95,
+      "max": 48.53
+    },
+    "matched_ros_to_browser_receive_ms": {
+      "p50": 4.15,
+      "p95": 7.46,
+      "p99": 24.01,
+      "max": 57.21
+    },
+    "matched_ros_frames": 1793,
+    "browser_receive_to_submit_ms": {
+      "p50": 3.5,
+      "p95": 7.7,
+      "p99": 13.72,
+      "max": 57.8
+    },
+    "capture_to_browser_submit_ms": {
+      "p50": 21.74,
+      "p95": 30.79,
+      "p99": 45.77,
+      "max": 77.62
+    },
+    "present_gap_ms": {
+      "p50": 17.7,
+      "p95": 18.6,
+      "p99": 21.74,
+      "max": 90.8
+    },
+    "video_ws_roundtrip_ms": {
+      "p50": 3.78,
+      "p95": 4.98,
+      "p99": 4.98,
+      "max": 4.98
+    },
+    "calibration_min_rtt_ms": [
+      2.525,
+      2.344
+    ],
+    "offset_start_end_ms": [
+      -13586.575,
+      -13591.225
+    ],
+    "median_speed_rad_s": 0.6
+  },
+  "unlimited-submit": {
+    "size": [
+      1920,
+      1080
+    ],
+    "codec": [
+      "h264"
+    ],
+    "profiles": [
+      "lan"
+    ],
+    "seconds": 32.014,
+    "painted": 2585,
+    "received": 5969,
+    "ros_fps": 186.64,
+    "received_fps": 186.45,
+    "decoded_fps": 186.45,
+    "painted_fps": 80.75,
+    "ros_payload_mbps": 12.785,
+    "camera_wire_message_mbps": 12.832,
+    "total_tls_mbps": 13.553,
+    "capture_to_ros_ms": {
+      "p50": 15.53,
+      "p95": 20.97,
+      "p99": 22.97,
+      "max": 29.02
+    },
+    "capture_to_gateway_ms": {
+      "p50": 15.98,
+      "p95": 21.86,
+      "p99": 29.53,
+      "max": 67.48
+    },
+    "matched_ros_to_browser_receive_ms": {
+      "p50": 4.75,
+      "p95": 8.04,
+      "p99": 23.86,
+      "max": 57.83
+    },
+    "matched_ros_frames": 2585,
+    "browser_receive_to_submit_ms": {
+      "p50": 2.5,
+      "p95": 7.18,
+      "p99": 10.43,
+      "max": 20.4
+    },
+    "capture_to_browser_submit_ms": {
+      "p50": 24.12,
+      "p95": 32.14,
+      "p99": 42.73,
+      "max": 78.49
+    },
+    "present_gap_ms": {
+      "p50": 15.8,
+      "p95": 18.3,
+      "p99": 19.0,
+      "max": 65.8
+    },
+    "video_ws_roundtrip_ms": {
+      "p50": 3.78,
+      "p95": 4.78,
+      "p99": 4.78,
+      "max": 4.78
+    },
+    "calibration_min_rtt_ms": [
+      2.653,
+      2.321
+    ],
+    "offset_start_end_ms": [
+      -13591.43,
+      -13595.797
+    ],
+    "median_speed_rad_s": 0.6
+  }
+}

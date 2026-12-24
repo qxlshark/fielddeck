@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>登录 · Fielddeck</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/login.css">
+<script type="module" src="/login.js"></script>
+</head>
+<body>
+<main>
+  <header><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#f19361"/><path d="m6 10 10-5 10 5-10 5zm0 4 10 5 10-5v3l-10 5-10-5zm0 6 10 5 10-5v3l-10 5-10-5z" fill="#24201f"/></svg>Fielddeck</header>
+  <form id="sign-in" method="post">
+    <h1>登录工作台</h1>
+    <label>账号<input name="username" autocomplete="username" required autofocus maxlength="64"></label>
+    <label>密码<input name="password" type="password" autocomplete="current-password" required maxlength="512"></label>
+    <label class="remember"><input name="remember" type="checkbox" checked> 保持登录 7 天</label>
+    <button disabled>登录</button>
+  </form>
+  <form id="change" method="post" hidden>
+    <h1>设置管理员密码</h1>
+    <p>首次登录请更换初始密码，至少使用 10 个字符。</p>
+    <label>新密码<input name="password" type="password" required autocomplete="new-password" minlength="10" maxlength="512"></label>
+    <label>确认密码<input name="confirm" type="password" required autocomplete="new-password" minlength="10" maxlength="512"></label>
+    <button disabled>保存并进入工作台</button>
+  </form>
+  <p id="error" role="alert" aria-live="polite"></p>
+</main>
+</body></html>
