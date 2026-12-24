@@ -75,4 +75,4 @@ ROS 2 插件协商 `packed: true` 后，用 X、Y、Z、强度四列小端 int32
 
 ## 组合验证
 
-`node checks/plugin_smoke.mjs` 检查注册、热键冲突、输入组互斥、权限与画布迁移。`node checks/dev_plugins.mjs` 验证文件与终端以两种顺序装载或单独启用。`python checks/kernel_smoke.py` 在回环地址上启动独立 Django 数据库，验证操作鉴权、会话撤销和专用流。服务端测试、浏览器回归和受控实测的边界见[部署说明](../scripts/DEPLOY.md)。
+`node checks/plugin_smoke.mjs` 检查注册、热键冲突、输入组互斥、权限与画布迁移。`node checks/dev_plugins.mjs` 验证文件与终端以两种顺序装载或单独启用。`python checks/kernel_smoke.py` 在回环地址上启动独立 SQLite 认证数据库，验证操作鉴权、会话撤销和专用流。服务端测试、浏览器回归和受控实测的边界见[部署说明](../scripts/DEPLOY.md)。

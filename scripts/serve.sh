@@ -44,9 +44,8 @@ if [[ $role == sim || ( $role == gateway && ,${FIELDDECK_PLUGINS// /}, == *,ros2
     fi
 fi
 set -u
-version=$(<"$project_dir/VERSION")
 deps_dir=${FIELDDECK_DEPS:-${ROBOT_CONSOLE_DEPS:-$runtime/deps}}
-export PYTHONPATH="$runtime/auth-$version:$deps_dir${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH="$deps_dir${PYTHONPATH:+:$PYTHONPATH}"
 state=${FIELDDECK_STATE:-$config_dir/identity}
 cd "$project_dir"
 case "$role" in

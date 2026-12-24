@@ -35,17 +35,16 @@ def main():
     parser.add_argument('name', nargs='?')
     parser.add_argument('--role', choices=identity.ROLES)
     args = parser.parse_args()
-    identity.configure(args.state)
-    from django.contrib.auth.models import User
-    from django.db import transaction
+    state = args.state.expanduser().resolve()
+    identity.configure(state)
     if args.action == 'init':
-        if User.objects.exists():
+        if identity.has_users():
             print('账号已初始化')
             return
-        credential = args.state / 'initial-password'
+        credential = state / 'initial-password'
         value = secrets.token_urlsafe(24)
         with credential.open('x', encoding='ascii') as stream:
-            stream.write(value+'\n')
+            stream.write(value + '\n')
         try:
             identity.create_user('admin', value, 'admin', initial=True)
         except Exception:
@@ -54,37 +53,29 @@ def main():
         print('已创建 admin。初始密码仅保存在', credential)
         return
     if args.action == 'list':
-        for user in User.objects.all():
-            print(user.username, identity.role_of(user), 'active' if user.is_active else 'disabled')
+        for user in identity.list_users():
+            print(user.username, user.role, 'active' if user.is_active else 'disabled')
         return
     if not args.name:
         parser.error('需要用户名')
     if args.action == 'add':
         identity.create_user(args.name, password(), args.role or 'viewer')
         return
-    user = User.objects.filter(username=args.name).first()
+    user = identity.get_user(args.name)
     if not user:
         raise ValueError('账号不存在')
-    if (args.action in ('disable','delete') or args.action=='role' and args.role!='admin') and user.is_superuser:
-        if not User.objects.exclude(pk=user.pk).filter(is_superuser=True, is_active=True).exists():
-            raise ValueError('至少保留一个可用管理员')
-    new = password() if args.action == 'password' else None
-    with transaction.atomic():
-        if args.action == 'role':
-            identity.set_role(user, args.role)
-        elif args.action == 'password':
-            identity.validate(user, new)
-            user.set_password(new)
-            user.groups.remove(*user.groups.filter(name=identity.FIRST))
-            user.save(update_fields=['password'])
-        elif args.action in ('enable','disable'):
-            user.is_active = args.action == 'enable'
-            user.save(update_fields=['is_active'])
+    if args.action == 'role':
+        identity.set_role(user, args.role)
+    elif args.action == 'password':
+        identity.set_password(user, password())
+    elif args.action == 'enable':
+        identity.set_active(user, True)
+    elif args.action == 'disable':
+        identity.set_active(user, False)
+    elif args.action == 'revoke':
         identity.revoke(user)
-        if args.action == 'delete':
-            user.delete()
-    if args.name == 'admin' and args.action in ('password', 'delete'):
-        (args.state / 'initial-password').unlink(missing_ok=True)
+    elif args.action == 'delete':
+        identity.delete_user(user)
 
 
 if __name__ == '__main__':

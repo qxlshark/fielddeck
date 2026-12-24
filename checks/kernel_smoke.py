@@ -1,7 +1,9 @@
-"""Run with python checks/kernel_smoke.py. Ephemeral Django users, no hardware."""
+"""Run with python checks/kernel_smoke.py. Ephemeral SQLite users, no hardware."""
 import asyncio
+import contextlib
 import pathlib
 import secrets
+import sqlite3
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -80,8 +82,7 @@ async def run(root, pwd):
             assert (await ws.receive_json())['code']=='unknown'
             async def end():
                 if name=='operator':
-                    from django.contrib.auth.models import User
-                    await asyncio.to_thread(lambda:identity.revoke(User.objects.get(username=name)))
+                    await asyncio.to_thread(identity.revoke, name)
                 else:
                     assert (await client.post(url('/api/logout'),headers=hdr,json={})).status==200
             async def closed(client_ws):
@@ -93,11 +94,11 @@ async def run(root, pwd):
         hdr=await login('viewer', pwd, remember=False)
         ws=await client.ws_connect(url('/ws'),headers=hdr)
         assert (await ws.receive_json())['user']['role']=='viewer'
-        @identity.database
         def expire():
-            req=identity.session_request(hdr['Cookie'].split('=',1)[1])
-            req.session['deadline']=1
-            req.session.save()
+            with contextlib.closing(sqlite3.connect(root / 'identity' / 'identity.sqlite3')) as conn:
+                conn.execute('UPDATE sessions SET expires_at = 1 WHERE session_key = ?',
+                             (hdr['Cookie'].split('=', 1)[1],))
+                conn.commit()
         await asyncio.to_thread(expire)
         await closed(ws)
         assert (await client.get(url('/api/bootstrap'),headers=hdr)).status==401
@@ -113,5 +114,3 @@ if __name__=='__main__':
         for role in identity.ROLES:
             identity.create_user(role,secret,role,initial=role=='admin')
         asyncio.run(run(folder,secret))
-        from django.db import connections
-        connections.close_all()

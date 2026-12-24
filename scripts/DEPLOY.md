@@ -17,7 +17,7 @@ ssh <host> "cat ~/.config/fielddeck/identity/initial-password"
 
 ## 账号和权限
 
-在主机上以网关所属 Linux 用户执行。口令采用交互提示输入。账号数据库、会话及应用密钥默认在项目外的 `~/.config/fielddeck/identity/`（兼容旧路径 `~/.config/robot-console/identity/`），这个目录必须只有所属用户可读写。需要备份时在网关已停止的情况下单独保护该目录。
+在主机上以网关所属 Linux 用户执行。口令采用交互提示输入。账号数据库与会话默认在项目外的 `~/.config/fielddeck/identity/`（兼容旧路径 `~/.config/robot-console/identity/`），这个目录必须只有所属用户可读写。需要备份时在网关已停止的情况下单独保护该目录。
 
 ```bash
 cd ~/fielddeck
@@ -35,13 +35,13 @@ bash scripts/serve.sh accounts password admin
 ## 新主机安装
 
 1. 将发布包解压为 `~/fielddeck`，保留 `VERSION`、`requirements.txt`、`server/`、`web/`、`scripts/`、`.fdeck/`。前端包含本地 xterm.js 与 CodeMirror 6，运行时无需 Node 或 CDN。请使用普通 Linux 用户。管理员的终端有该 Linux 用户的完整系统权限。
-2. 用系统 Python 安装依赖。下面给出用户目录隔离安装方式。已有部署若仍使用 `~/robot-console-runtime` 和 `~/.config/robot-console`，在未创建新目录时启动脚本会自动回退兼容。示例部署把 Django 放在 `~/fielddeck-runtime/auth-0.1.0`。0.1.1 的依赖清单与该版本相同，`auth-0.1.1` 可是指向 `auth-0.1.0` 的相对符号链接，清理旧版本时请保留链接目标。两版均沿用 `~/fielddeck-runtime/deps` 的 aiohttp 和系统 psutil。其他主机可以将全部 Python 依赖装在同一版本目录中。
+2. 用系统 Python 安装依赖。下面给出用户目录隔离安装方式。已有部署若仍使用 `~/robot-console-runtime` 和 `~/.config/robot-console`，在未创建新目录时启动脚本会自动回退兼容。身份认证直接使用 Python 标准库 `sqlite3` 与 `hashlib.scrypt`（无需 Django），运行时仅需在 `~/fielddeck-runtime/deps` 安装 `aiohttp` 与 `psutil`（也可沿用系统 `psutil`）。从旧版 Django 认证库升级时，首次启动会自动迁移已有账号并兼容原有密码校验。
 
 ```bash
 cd ~/fielddeck
 umask 077
 install -d -m 700 ~/.config/fielddeck ~/fielddeck-runtime
-/usr/bin/python3 -m pip install --target "$HOME/fielddeck-runtime/auth-$(cat VERSION)" -r requirements.txt
+/usr/bin/python3 -m pip install --target "$HOME/fielddeck-runtime/deps" -r requirements.txt
 bash scripts/serve.sh accounts init
 ```
 

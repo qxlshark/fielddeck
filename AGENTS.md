@@ -4,7 +4,7 @@
 
 - **Fielddeck** 是一款零构建、可分窗的通用设备工作台，坚持 **一切窗口皆插件**。
 - **前端**：零构建 vanilla ES Modules + CSS 变量（无 React/Vue/打包器），依赖本地随包静态资源（如 xterm.js、CodeMirror 6），不依赖外部 CDN 或运行时 Node。
-- **后端**：轻量 Python 3.10+、`aiohttp`、标准库与 `psutil`（仅允许显式批准的最小依赖，如 Django Auth）。
+- **后端**：轻量 Python 3.10+、`aiohttp`、标准库与 `psutil`（身份认证直接使用标准库 `sqlite3` 与 `hashlib.scrypt`，不引入重型 Web 框架）。
 - **解耦原则**：核心外壳与网关（`web/` 顶层、`server/bridge.py`、`server/kernel.py`、`server/identity.py`）禁止直接导入或耦合任何业务插件（如 `ros2`）或特定硬件代码（如 Jetson）。插件被物理移除或禁用时，内核仍须能独立登录、分窗、使用命令面板与快捷键。
 
 ## 命名规范

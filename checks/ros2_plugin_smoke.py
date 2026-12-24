@@ -278,8 +278,4 @@ if __name__ == '__main__':
         secret = secrets.token_urlsafe(24)
         for role in identity.ROLES:
             identity.create_user(role, secret, role)
-        try:
-            asyncio.run(run(folder, secret, args.browser))
-        finally:
-            from django.db import connections
-            connections.close_all()
+        asyncio.run(run(folder, secret, args.browser))

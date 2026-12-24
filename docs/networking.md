@@ -107,7 +107,7 @@ PC 上仅需浏览器。要访问异地 B，首选在 A 和 B 两台网关上装
 
 ### 4.3　登录和授权
 
-**本阶段采用单机登录。** [Django Auth](https://docs.djangoproject.com/en/5.2/topics/auth/default/) 和[服务端会话](https://docs.djangoproject.com/en/5.2/topics/http/sessions/)管理账号、分组、限期登录与撤销。[aiohttp 网关](../server/bridge.py)直接提供 HTTPS，仅公开登录界面、登录脚本和样式。会话 Cookie 限当前主机，使用 Secure、HttpOnly、SameSite=Strict。写请求校验 Origin、JSON 类型和自定义头。短会话 12 小时，勾选保持登录为 7 天，均为固定期限。旧配对流程已移除。
+**本阶段采用单机登录。** [身份认证模块](../server/identity.py)基于 Python 标准库 `sqlite3` 与 `hashlib.scrypt` 管理账号、角色、限期服务端会话与撤销。[aiohttp 网关](../server/bridge.py)直接提供 HTTPS，仅公开登录界面、登录脚本和样式。会话 Cookie 限当前主机，使用 Secure、HttpOnly、SameSite=Strict。写请求校验 Origin、JSON 类型和自定义头。短会话 12 小时，勾选保持登录为 7 天，均为固定期限。旧配对流程已移除。
 
 业务页面、`/api/health`、`/ws`、`/video` 和插件资源都需要认证。每项操作另查角色能力，服务操作还要满足白名单。登出主动关闭对应连接，网关每 2 秒复查活跃会话，权限修改或到期会释放既有工作流、终端和手动控制租约。断链时的底盘保护仍应独立于登录机制。[OWASP WebSocket 指引](https://cheatsheetseries.owasp.org/cheatsheets/WebSocket_Security_Cheat_Sheet.html)用于后续回归。
 
