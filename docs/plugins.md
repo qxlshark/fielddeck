@@ -11,7 +11,7 @@ API 2 完全向后兼容 API 1 插件：没有 `plugin.json` 的内置插件、�
 ```json
 {
   "id": "example",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "apiVersion": 2,
   "scope": "both",
   "title": "示例插件",
@@ -39,7 +39,8 @@ API 2 完全向后兼容 API 1 插件：没有 `plugin.json` 的内置插件、�
   - `bin:<cmd>`：通过 `shutil.which` 检查可执行文件；
   - `module:<mod>`：通过 `importlib.util.find_spec` 检查 Python 模块（不触发导入）；
   - `file:<path>`：检查本地路径是否存在。
-  内核仅做只读检测与结构化提示（写入 `pluginMeta[id].missingRequirements`），**绝不自动安装**外部依赖。标记 `"required": true` 的缺失项会在加载时直接报错阻止启动。
+  内核仅做只读检测与结构化提示（写入 `pluginMeta[id].missingRequirements`），**绝不自动安装**外部依赖。单机网关模式下标记 `"required": true` 的缺失项会在加载时报错阻止启动；在多主机 Layer 2 无头远端工作进程（`fielddeck remote-server`）模式下，缺少必需外部依赖的插件不会导致整进程崩溃，而是记录在 `missingRequirements` 并在调用时返回 `RequestError('missing_requirement', ...)` 及对应的 `hint`。
+- 在 `fielddeck remote-server` 中仅装载 `scope` 为 `'server'` 或 `'both'` 的插件，自动跳过 `'client'`-only 插件。
 - 可选路径字段：`serverEntry`、`clientDir`、`clientEntry` 必须为相对 POSIX 路径，禁止 `..`、绝对路径及符号链接逃逸。
 
 ### 外部插件目录（`FIELDDECK_PLUGIN_DIRS`）
@@ -119,7 +120,7 @@ ROS 2 插件协商 `packed: true` 后，用 X、Y、Z、强度四列小端 int32
 - `api.preset(key,title,icon,()=>tree,order=100)` 注册预制布局，使用 `api.split('x'|'y',ratio,a,b)` 和 `api.leaf(type,hostId?)` 生成新树。工作台自动提供 `preset.<key>` 命令，保留此前画布并在新标签页打开该布局。`api.openPane(type,{title,params,hostId,beforeOpen})` 在当前画布打开浮动窗口（可固定置顶 Pin，或按住 Shift 拖入分窗区域停靠/交换，也可从画布标题栏按住 Shift 拖出为浮动窗口），beforeOpen(id) 同步返回 false 可取消。不得在恢复布局时自动执行已保存的命令。
 - `api.command({id,title,description,icon,aliases,keys,permission,when,allowEditing,run})` 注册命令与快捷键。`keys` 可为 `'Ctrl+Shift+KeyU'` 或数组，按 KeyboardEvent.code 匹配，快捷键与已有命令冲突时保留新命令、提示重新分配按键。操作员可在“快捷键”里搜索命令、录制和还原绑定，覆盖项存储在 `fielddeck.shortcuts.v1`，默认键位保留供还原。`shortcut` 只用于连续按键或指针操作的说明。默认编辑时忽略。when(context) 判断上下文，run(context) 执行。`api.context()` 返回当前焦点的 `{id,type,hostId,editing}`。使用 `api.execute(id)` 调用，`api.palette(prefix)` 打开面板。插件命令 ID 应带插件前缀。
 - `api.provider({prefix,label,short,placeholder,icon,empty,delay,permission,query})` 增加前缀搜索，`query(text)` 返回或解析为 `[{key,title,description,tag,icon,action}]` 或 `{rows,note}`。`api.tasks(async()=>rows)` 将同样格式的行添加到默认搜索。
-- `api.request(op,fields={})` 返回 Promise，`api.send({op,...})` 返回是否已发送。`api.url('/video')` 生成同主机 WebSocket 地址。按 `api.hostId` / `ctx.hostId` 隔离资源。多机辅助接口提供 `api.hosts()`（当前用户可见的脱敏主机列表）、`api.host(hostId)`、`api.activeHost()` 与 `api.setPaneHost(paneId, hostId)`；核心 WebSocket 内置 `hosts.list` 与 `hosts.link` 操作。另有 hostname、user、manifest、can(permission)、hasPane(type)、isConnected()、editing(target)、notify(text)、extension()、getSample(key)、publish(key,data)、publishTopic(topic,data,meta)、onTopic(pattern,fn)。
+- `api.request(op,fields={})` 返回 Promise，`api.send({op,...})` 返回是否已发送。`api.url('/video')` 生成同主机 WebSocket 地址。按 `api.hostId` / `ctx.hostId` 隔离资源。多机辅助接口提供 `api.hosts()`（当前用户可见的脱敏主机列表，含已连接的 `remotePlugins` 与 `missingRequirements`）、`api.host(hostId)`、`api.activeHost()`、`api.setPaneHost(paneId, hostId)` 与 `api.linkSelector(hostId, options)`（零依赖多链路端点选择器，按优先级与实测 RTT 择优，内置 `minHoldMs` / `hysteresisMs` / `switchMarginMs` 防抖迟滞与断线即时切换，且严格限定单主机边界）。核心 WebSocket 内置 `hosts.list`、`hosts.link`、`hosts.probe` 与 `hosts.reportLink` 操作。另有 hostname、user、manifest、can(permission)、hasPane(type)、isConnected()、editing(target)、notify(text)、extension()、getSample(key)、publish(key,data)、publishTopic(topic,data,meta)、onTopic(pattern,fn)。
 - `api.visible()` 返回已挂载的 [{id,type}]，`api.layout()` 返回当前画布全部叶节点，含折叠窗口。`api.on(event,fn)` 支持 start()、connect(extension)、disconnect()、visibility(visible)、message(msg)、release(id,type)、tick()（每秒）、theme(mode)。消息仅在未被 request 消费时广播。全局状态和输入独立于窗口。每次重新连接先收到 connect 后重新挂载视图。
 - `api.inputSource(...)`、`api.input(...)`、`api.inputTarget(...)`、`api.inputMapper(...)` 与 `api.emitIntent(...)` 由输入路由分发，见下节。
 - `api.settings({title,permission,mount(el)})` 注册设置区，`api.toolbar({id,title,icon,permission,run,danger,when})` 增加顶栏操作。`api.status({mode,protocol,domain,streams})` 设置运行标识与状态栏，`api.status(null)` 恢复通用工作台状态。只应在对应资源活跃时更新。通过 `api.dialog(title,HTMLElement)` 展示确认信息，返回 dialog 元素。
@@ -153,8 +154,11 @@ ROS 2 插件协商 `packed: true` 后，用 X、Y、Z、强度四列小端 int32
 - `node checks/plugin_smoke.mjs` 检查 API 1 注册、热键冲突、输入组互斥、权限与画布迁移。
 - `node checks/plugin_api2_smoke.mjs` 检查 API 2 协议协商、跨插件主题总线（精确/通配符/`FDP1` 二进制包路由）与三段式输入管线（互斥暂停、主机切换自动复位与租约递增、`emitIntent`）。
 - `node checks/hosts_smoke.mjs` 检查 `model.js`、`workspace.js` 的 `hostId` 校验与保留，以及 `pluginHost` 的 `api.hosts()`/`api.host()`/`setPaneHost` 与输入目标切换复位。
+- `node checks/link_selector_smoke.mjs` 检查 `web/link-selector.js` 的多链路优先级排序、断线即时切换、防抖迟滞、`reportLink` 上报与严格单主机边界。
 - `node checks/dev_plugins.mjs` 验证文件与终端以两种顺序装载或单独启用。
 - `python checks/kernel_smoke.py` 在回环地址上启动独立 SQLite 认证数据库，验证操作鉴权、会话撤销和专用流。
 - `python checks/plugin_api2_smoke.py` 验证清单校验、拓扑依赖排序、循环/缺失依赖检测、外部依赖只读检测、`FIELDDECK_PLUGIN_DIRS` 外部插件双端加载与路径穿越/符号链接拦截，以及 `FDP1` 主题封包。
 - `python checks/hosts_smoke.py` 验证 `hosts.json` 严格校验、SSH 选项注入拦截、公开视图脱敏、无回退跨主机路由、连接代次保护与传输适配器清理。
+- `python checks/ssh_transport_smoke.py` 验证 Layer 1 零安装 SSH/SFTP 传输层、严格 OpenSSH 参数、远端系统采样、PTY 清理及 HTTP/SFTP 文件上传下载与管理。
+- `python checks/remote_transport_smoke.py` 在回环地址拉起真实 `remote_server.py` 子进程，验证 stdin 令牌鉴权（401 拒绝无令牌/错令牌）、`missingRequirements` 提示、RPC 与 `FDP1` 二进制转发、`close_peer` 清理与 stdin EOF 看门狗退出。
 - 服务端测试、浏览器回归和受控实测的边界见[部署说明](../scripts/DEPLOY.md)。

@@ -30,10 +30,11 @@ def _usage() -> str:
     return (
         'usage: fielddeck <command> [args...]\n\n'
         'commands:\n'
-        '  gateway   Start the Fielddeck HTTPS/WebSocket gateway\n'
-        '  accounts  Manage local Fielddeck user accounts\n'
-        '  sim       Start the standalone warehouse ROS 2 simulator\n'
-        '  version   Print the Fielddeck version\n'
+        '  gateway        Start the Fielddeck HTTPS/WebSocket gateway\n'
+        '  remote-server  Start the headless loopback-only remote worker\n'
+        '  accounts       Manage local Fielddeck user accounts\n'
+        '  sim            Start the standalone warehouse ROS 2 simulator\n'
+        '  version        Print the Fielddeck version\n'
     )
 
 
@@ -46,7 +47,7 @@ def main(argv: list[str] | None = None) -> int:
     if command in ('version', '--version', '-V'):
         print(_version())
         return 0
-    if command not in ('gateway', 'accounts', 'sim'):
+    if command not in ('gateway', 'remote-server', 'accounts', 'sim'):
         print(f'fielddeck: unknown command: {command}\n{_usage()}', file=sys.stderr, end='')
         return 2
     _ensure_server_path()
@@ -56,6 +57,9 @@ def main(argv: list[str] | None = None) -> int:
         if command == 'gateway':
             import bridge
             bridge.main()
+        elif command == 'remote-server':
+            import remote_server
+            remote_server.main()
         elif command == 'accounts':
             import accounts
             try:

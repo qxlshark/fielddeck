@@ -16,7 +16,7 @@ import types
 
 from aiohttp import WSMsgType
 
-from hosts import HOST_ID_RE, HostRegistry
+from hosts import HOST_ID_RE, HostRegistry, validate_reported_link
 from manifest import (
     PLUGIN_ID,
     PluginManifest,
@@ -80,7 +80,7 @@ class PluginAPI:
 
     def operation(self, name, permission, handler, *, background=False):
         self._guard(permission)
-        if not IDENTIFIER.fullmatch(name) or name in self.kernel.ops or name in {'auth', 'hello', 'error', 'hosts.list', 'hosts.link', 'hosts.probe'}:
+        if not IDENTIFIER.fullmatch(name) or name in self.kernel.ops or name in {'auth', 'hello', 'error', 'hosts.list', 'hosts.link', 'hosts.probe', 'hosts.reportLink'}:
             raise ValueError(f'Invalid or duplicate operation {name}')
         self.kernel.ops[name] = Operation(self.id, permission, handler, background)
 
@@ -165,7 +165,7 @@ def _load_external_setup(manifest: PluginManifest):
 
 
 class Kernel:
-    def __init__(self, args):
+    def __init__(self, args, *, register_transports: bool = True):
         self.args, self.root = args, args.root.resolve(strict=True)
         self.roles, self.plugins, self.ops, self.streams = {}, {}, {}, {}
         self.topics, self.manifests, self.missing_requirements = {}, {}, {}
@@ -173,8 +173,13 @@ class Kernel:
         self.hello_data, self.health_data = {}, {}
         self.clients = set()
         self.hosts = HostRegistry()
-        from transports.ssh import SshTransport
-        self.hosts.register_transport('ssh', SshTransport(self))
+        if register_transports:
+            from transports.remote import RemoteTransport
+            from transports.ssh import SshTransport
+            self.hosts.register_transport('ssh', SshTransport(self))
+            remote_transport = RemoteTransport(self)
+            self.hosts.register_transport('remote', remote_transport)
+            self.hosts.register_transport('peer', remote_transport)
         hosts_path = getattr(args, 'hosts', None)
         if hosts_path:
             self.hosts.load_file(Path(hosts_path), optional=False)
@@ -322,9 +327,13 @@ class Kernel:
         await asyncio.gather(*(p.ws.close(code=1001, message=b'Shutdown') for p in tuple(self.clients)),
                              return_exceptions=True)
         await self.emit('shutdown')
+        seen_adapters = set()
         for transport_name in ('ssh', 'peer', 'remote'):
             adapter = self.hosts.get_transport(transport_name)
-            close_fn = getattr(adapter, 'shutdown', None) if adapter is not None else None
+            if adapter is None or id(adapter) in seen_adapters:
+                continue
+            seen_adapters.add(id(adapter))
+            close_fn = getattr(adapter, 'shutdown', None)
             if callable(close_fn):
                 try:
                     res = close_fn()
@@ -471,6 +480,27 @@ class Peer:
 
             return await self._run_operation(Operation('core', 'hosts.probe', None, True), run_probe(), req)
 
+        if name == 'hosts.reportLink':
+            host_id = req.get('hostId', 'local')
+            if not isinstance(host_id, str) or not HOST_ID_RE.fullmatch(host_id):
+                return await self.error(req, 'invalid', '无效的主机标识')
+            host = self.kernel.hosts.get(host_id)
+            if host is None:
+                return await self.error(req, 'host_unknown', f'未知主机: {host_id}')
+            if not self.kernel.hosts.allowed(self.user, host_id):
+                return await self.error(req, 'forbidden', '当前账号无权访问此主机')
+            try:
+                telemetry = validate_reported_link(req)
+                self.kernel.hosts.update_link(host_id, telemetry)
+            except (ValueError, TypeError) as exc:
+                return await self.error(req, 'invalid', str(exc))
+            return await self.send({
+                'op': 'hosts.reportLink',
+                'id': req.get('id'),
+                'hostId': host.id,
+                'link': dict(host.link),
+            })
+
         operation = self.kernel.ops.get(name) if isinstance(name, str) else None
         if not operation:
             return await self.error(req, 'unknown', '操作不可用')
@@ -529,9 +559,23 @@ class Peer:
                 await self.dispatch(obj)
         finally:
             self.kernel.clients.discard(self)
-            await self.kernel.emit('disconnect', self)
-            await self.kernel.hosts.close_peer(self)
-            jobs = list(self.jobs)
-            for job in jobs:
-                job.cancel()
-            await asyncio.gather(*jobs, return_exceptions=True)
+
+            async def _cleanup():
+                try:
+                    await self.kernel.emit('disconnect', self)
+                finally:
+                    try:
+                        await self.kernel.hosts.close_peer(self)
+                    finally:
+                        jobs = list(self.jobs)
+                        for job in jobs:
+                            job.cancel()
+                        await asyncio.gather(*jobs, return_exceptions=True)
+
+            cleanup_task = asyncio.create_task(_cleanup())
+            cleanup_task.add_done_callback(
+                lambda t: LOG.exception('Peer cleanup failed', exc_info=t.exception())
+                if not t.cancelled() and t.exception() is not None
+                else None
+            )
+            await asyncio.shield(cleanup_task)

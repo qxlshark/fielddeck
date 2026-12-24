@@ -23,7 +23,38 @@ let ws,hello,retry=500,toastTimer,ending=false,defaultHostId='local';
 let workspace,canvasModel,tree,floats=[],focused,zoomed,actions,palette,floatingCtrl;
 const panes=new Map(),latest=new Map(),hosts=new Map();
 function cloneHost(h){
-  return {...h,endpoints:(h.endpoints||[]).map(e=>({...e})),capabilities:[...(h.capabilities||[])],link:{...(h.link||{})}};
+  const copy={...h,endpoints:(h.endpoints||[]).map(e=>({...e})),capabilities:[...(h.capabilities||[])],link:{...(h.link||{})}};
+  if(h.missingRequirements&&typeof h.missingRequirements==='object'){
+    copy.missingRequirements=Object.fromEntries(
+      Object.entries(h.missingRequirements).map(([k,v])=>[k,Array.isArray(v)?v.map(i=>({...i})):[]])
+    );
+  }
+  if(Array.isArray(h.remotePlugins))copy.remotePlugins=[...h.remotePlugins];
+  return copy;
+}
+function formatHostTooltip(hostObj){
+  const parts=['主机: '+hostObj.name];
+  if(hostObj.site)parts.push(hostObj.site);
+  const path=hostObj.link?.path;
+  if(path&&path!=='unknown')parts.push(path);
+  if(typeof hostObj.link?.rttMs==='number'&&Number.isFinite(hostObj.link.rttMs)){
+    parts.push(Math.round(hostObj.link.rttMs)+'ms');
+  }
+  parts.push(hostObj.online?'在线':'离线');
+  if(hostObj.missingRequirements&&Object.keys(hostObj.missingRequirements).length){
+    parts.push('缺少依赖: '+Object.keys(hostObj.missingRequirements).join(','));
+  }
+  return parts.join(' · ');
+}
+function refreshHostBadges(hostId){
+  const hostObj=hosts.get(hostId)||null;
+  for(const rec of panes.values()){
+    if((rec.hostId||'local')!==hostId)continue;
+    const badge=rec.el?.querySelector('.pane-host');
+    if(!badge||badge.hidden)continue;
+    badge.classList.toggle('offline',!hostObj||!hostObj.online);
+    badge.title=hostObj?formatHostTooltip(hostObj):('主机未配置或无访问权限 · '+hostId);
+  }
 }
 function updateHostButton(){
   const btn=$('#host-btn');if(!btn)return;
@@ -118,9 +149,25 @@ function setPaneHost(id,nextHostId){
   render();
   return true;
 }
+async function reportLink(telemetry){
+  if(!telemetry||typeof telemetry!=='object'||!isConnected())return null;
+  const targetId=telemetry.hostId||'local';
+  if(!hosts.has(targetId))return null;
+  try{
+    const resp=await rpc.request('hosts.reportLink',telemetry);
+    const h=hosts.get(targetId);
+    if(h&&resp?.link){
+      h.link={...h.link,...resp.link};
+      refreshHostBadges(targetId);
+    }
+    return resp;
+  }catch{
+    return null;
+  }
+}
 const context=()=>({id:focused,type:paneType(focused),hostId:activeHost(),editing:editing(document.activeElement)});
 const services={send,request:rpc.request,notify,editing,isConnected,visible,layout,paneType,context,
-  hosts:hostList,host:getHost,activeHost,setPaneHost,
+  hosts:hostList,host:getHost,activeHost,setPaneHost,reportLink,
   getSample:key=>latest.get(key),publish,url,status,openPane,
   palette:prefix=>palette.open(prefix),extension:id=>hello?.extensions?.[id]||{},
   dialog:(title,el)=>open(title,el)};
@@ -580,7 +627,7 @@ function paneDom(n,visible,isFloat=false){
     hostBadge.classList.toggle('remote',paneHostId!=='local');
     hostBadge.classList.toggle('offline',offline);
     hostBadge.title=hostObj
-      ?(hostObj.name+' ('+hostObj.id+(hostObj.site?' · '+hostObj.site:'')+') · '+(hostObj.online?'在线':'离线')+' · '+hostObj.transport)
+      ?formatHostTooltip(hostObj)
       :('主机未配置或无访问权限 · '+paneHostId);
   }
   const def=host.panes.get(n.type);

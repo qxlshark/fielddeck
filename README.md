@@ -1,6 +1,6 @@
-# Fielddeck 0.2.0 · 设备工作台
+# Fielddeck 0.3.0 · 多主机设备工作台
 
-从局域网浏览器打开 `https://<host>:8765/`（示例 `https://device.local:8765/`）。在同一页组合主机监控、服务、项目文件、终端与机器人视图。0.2.0 为单机测试版，支持浮动窗口与分栏互转、零 Django 标准库身份认证（`sqlite3` + `scrypt`）、统一 `fielddeck` 命名与 `pyproject.toml` / `fielddeck` CLI。参考[部署说明](scripts/DEPLOY.md)、[TLS 与自签证书指南](docs/tls-guide.md)、[插件接口与最小示例](docs/plugins.md)、[版本路线](docs/roadmap.md)和[多主机组网规划](docs/networking.md)。
+从局域网浏览器打开 `https://<host>:8765/`（示例 `https://device.local:8765/`）。在同一页组合多台主机的设备监控、服务、项目文件（含上传下载与管理）、终端与机器人视图。0.3.0 在 0.2.0 单机测试版基础上交付 **插件 API 2**、**多主机目录（`hosts.json`）**、**Layer 1 零安装 OpenSSH/SFTP 传输层**、**Layer 2 按需无头远端工作进程（`fielddeck remote-server`）** 以及 **多链路端点选择器（`api.linkSelector` + `hosts.reportLink`）**。参考[部署说明](scripts/DEPLOY.md)、[TLS 与自签证书指南](docs/tls-guide.md)、[插件接口与最小示例](docs/plugins.md)、[版本路线](docs/roadmap.md)和[多主机组网规划](docs/networking.md)。
 
 ## 首次登录
 
@@ -30,7 +30,7 @@ ssh <host> "cat ~/.config/fielddeck/identity/initial-password"
 | `system` | 设备监控 · 设备概述、任务管理器、网络监控 | 查看 CPU、每核使用率、GPU、温度、内存、文件系统、网卡与吞吐历史。点击表头排序，可筛选和暂停进程列表。管理员可查看系统允许读取的进程命令行和连接端点。 |
 | `services` | 服务管理 | 切换系统服务、用户服务，搜索名称并点选服务。管理员可以跟随日志，确认后启动、停止、重启、启用或禁用白名单中的服务。切换自启不会同时启动或停止服务。 |
 | `terminal` | 终端与文件 · Bash 终端 | 独立 Linux PTY，xterm.js 按需加载。可跟文件插件一起或单独使用。 |
-| `files` | 终端与文件 · 文件浏览 | 浏览与搜索项目文件，点选文件用 CodeMirror 6 查看和编辑，Ctrl + S 保存。 |
+| `files` | 终端与文件 · 文件浏览 | 浏览、搜索、新建目录、重命名、删除及通过同源 HTTPS 流式上传/下载项目文件，支持 CodeMirror 6 查看编辑与 Ctrl + S 原子保存；跨主机无缝经 SFTP 透明执行。 |
 | `ros2` 可选 | 运行总览、导航与建图、输入调试 | 8 类窗口。示例主机启用仓库仿真，通用运维安装无需 ROS 2。 |
 
 首次打开默认进入“设备监控”。旧工作区保留标签页、命名、焦点与分栏，新增预设首次加入第一个标签页。通过命令面板搜索“打开预设布局”可在新标签中打开原始模板。权限不足或禁用插件时，旧窗口保留原位置并显示不可用。
@@ -44,11 +44,20 @@ ssh <host> "cat ~/.config/fielddeck/identity/initial-password"
 ```bash
 python3 -m pip install -e .
 fielddeck version
-fielddeck gateway --host 127.0.0.1 --port 8765
+fielddeck gateway --host 127.0.0.1 --port 8765 --hosts ~/.config/fielddeck/hosts.json
 fielddeck accounts list
+fielddeck remote-server --plugins system,files --root /srv/project --port 0
 ```
 
 也支持直接运行 `python3 -m server.cli <command>` 或现有 `bash scripts/serve.sh <gateway|accounts|sim>`。身份认证仅依赖 Python 标准库 `sqlite3` 与 `hashlib.scrypt`（无需 Django），运行时仅需 `aiohttp` 与 `psutil`。
+
+## 多主机运维与分层传输
+
+在网关配置目录提供 `hosts.json`（或通过 `--hosts` / `FIELDDECK_HOSTS` 指定）后，即可在同一画布中为任意窗格绑定独立目标主机（`@<主机名>`），禁止静默回退到本机：
+
+- **Layer 1（`transport: "ssh"`）**：目标机无需安装 Fielddeck。网关直接通过严格配置的 OpenSSH（`BatchMode=yes`、`StrictHostKeyChecking=yes`、`ForwardAgent=no`）与 SFTP 提供远端设备监控、Bash PTY 终端、文件浏览/编辑/管理与流式上传下载。
+- **Layer 2（`transport: "remote"` / `"peer"`）**：类 VS Code Remote 模式。网关通过 SSH 本地端口转发按需拉起回环监听的无头 `fielddeck remote-server`，仅通过 `stdin` 传递单次临时令牌（不入命令行参数或环境变量），父进程/隧道断开时经 `stdin` EOF 看门狗自动退出；仅加载服务端插件，缺少外部依赖时以结构化 `missingRequirements` 与安装提示回报，绝不自动安装外部软件。
+- **多链路端点选择**：视频/流媒体/遥测插件可调用 `api.linkSelector(hostId, options)`，结合优先级（`lan` > `direct` > `tailscale` > `frp` > `relay`）、实测 RTT 与防抖迟滞策略择优并自动故障切换，同时通过 `hosts.reportLink` 将当前链路路径与时延上报至工作台角标提示。
 
 ## 画布与分窗
 
@@ -172,4 +181,4 @@ cd ~/fielddeck
 
 - [网关](server/bridge.py)负责 TLS、身份检查和连接，[服务端内核](server/kernel.py)分发经过授权的操作。[前端宿主](web/plugin-host.js)、[命令表](web/commands.js)和[输入路由](web/input-router.js)不依赖任何特定业务窗口。
 - [ROS 2 插件](server/plugins/ros2/__init__.py)接入[话题适配](server/plugins/ros2/ros_data.py)、[二进制视频](server/plugins/ros2/media.py)与[前端视图](web/plugins/ros2/index.js)。[仓库仿真器](server/sim.py)作为独立 ROS 2 节点运行。
-- [操作与发布](scripts/DEPLOY.md)列出插件选择、服务白名单、账号管理、环境要求与隔离测试。开发新插件时按[插件 API 1](docs/plugins.md)分别注册后端能力与窗口，避免将业务逻辑添加到工作台入口。
+- [操作与发布](scripts/DEPLOY.md)列出插件选择、服务白名单、账号管理、环境要求与隔离测试。开发新插件时按[插件 API 2](docs/plugins.md)分别注册清单、后端能力、跨插件主题与窗口，避免将业务逻辑添加到工作台入口。

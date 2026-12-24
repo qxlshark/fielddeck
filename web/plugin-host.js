@@ -2,6 +2,7 @@ import {types,presets,leaf,split,valid} from './model.js';
 import {commands} from './commands.js';
 import {icon} from './icons.js';
 import {inputRouter} from './input-router.js';
+import {createLinkSelector} from './link-selector.js';
 
 const name=/^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$/;
 const topicName=/^[a-z][a-z0-9_.:/-]{1,95}$/;
@@ -162,6 +163,22 @@ export function pluginHost(boot,services){
       },
       emitIntent:router.emitIntent,
       readInput:router.read,ownsInput:router.owns,
+      linkSelector(targetHostId,options={}){
+        const hid=(typeof targetHostId==='string'&&targetHostId)?targetHostId:(activeHost()||boot.hostId||'local');
+        const selector=createLinkSelector({
+          ...options,
+          hostId:hid,
+          getHost:options.getHost||getHost,
+          reportLink:options.reportLink||(telemetry=>{
+            if(typeof services.reportLink==='function')return services.reportLink(telemetry);
+            if(typeof services.request==='function'&&services.isConnected?.()){
+              return services.request('hosts.reportLink',telemetry).catch(()=>{});
+            }
+          })
+        });
+        dispose.push(()=>selector.destroy());
+        return selector;
+      },
       publishTopic:(topic,data,meta={})=>publishTopic(topic,data,meta,id),
       onTopic(pattern,fn){
         const off=subscribeTopic(pattern,fn,id);

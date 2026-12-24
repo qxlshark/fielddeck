@@ -1,6 +1,6 @@
 # Fielddeck 多主机组网与工作台规划
 
-2026-12-13 · 架构决策。Fielddeck 0.1.1 是单机工作台，身份和会话在本机验证，ROS 2 是可选插件。文中跨主机方案面向第六阶段，未启用多机代理或新增公网入口。单机功能进度和验收条件见[版本路线](roadmap.md)。
+2026-12-24 · 架构与 0.3.0 交付说明。Fielddeck 0.3.0 已交付多主机注册表（`hosts.json`）、Layer 1 零安装 OpenSSH/SFTP 传输层、Layer 2 按需无头远端工作进程（`fielddeck remote-server`）以及前端多链路端点选择器（`api.linkSelector` + `hosts.reportLink`），同时保持单机独立可用与 ROS 2 可选插件边界。版本进度与验收条件见[版本路线](roadmap.md)。
 
 ## 1　先选离 PC 近的入口，再逐台选择路径
 
@@ -129,9 +129,19 @@ PC 上仅需浏览器。要访问异地 B，首选在 A 和 B 两台网关上装
 ```
 
 - `id` 必须匹配 `^[a-z][a-z0-9_-]{0,31}$`，禁止重复或覆写内置 `local`。
-- `ssh` 仅留存服务端，严格拒绝以 `-` 开头的参数注入；浏览器侧的 `/api/bootstrap`、`hosts.list` 与 `hosts.link` 只返回脱敏公开视图（不含 `ssh` 及服务端路径）。
+- `ssh` 仅留存服务端，严格拒绝以 `-` 开头的参数注入；浏览器侧的 `/api/bootstrap`、`hosts.list` 与 `hosts.link` 只返回脱敏公开视图（不含 `ssh` 及服务端路径），并在远端连接就绪后补充 `remotePlugins` 与 `missingRequirements`。
 - `endpoints` 仅允许 `https://`、`wss://` 或回环 `http://`/`ws://` 地址，按 `priority` 升序排列。
 - 目标主机未知、无权限、未开放对应能力、传输适配器未启用或连接代次（`hostGeneration`）过期时，内核明确返回错误，绝不静默回退到 `local`。
+
+### 4.1.2　分层传输与多链路端点选择（0.3.0）
+
+- **Layer 1（`transport: "ssh"`，`server/transports/ssh.py`）**：零安装远端运维层。网关通过严格 OpenSSH 参数（`BatchMode=yes`、`StrictHostKeyChecking=yes`、`ForwardAgent=no`）与 SFTP 提供远端系统遥测（`/proc` 增量采样）、Bash PTY、文件读写/目录管理以及经同源 HTTPS 的流式上传下载。
+- **Layer 2（`transport: "remote"` / `"peer"`，`server/remote_server.py` + `server/transports/remote.py`）**：类 VS Code Remote 模式。网关按需通过 SSH 本地端口转发（`-L 127.0.0.1:<local>:127.0.0.1:<remote>`）在远端主机启动仅绑定 `127.0.0.1` 的无头 `fielddeck remote-server`：
+  - 临时认证令牌仅经 `stdin` 单行传入（最少 32 字符，绝不通过命令行或环境变量传递），每次 HTTP `/health` 与 WebSocket `/ws` 请求均用 `hmac.compare_digest` 校验 `X-Fielddeck-Remote-Token`；
+  - 仅装载 `scope` 为 `'server'`/`'both'` 的插件并跳过纯前端插件；缺少外部依赖时绝不自动安装或崩溃，通过就绪握手 JSON 与 `missingRequirements` 向调用方返回精确的 `hint`；
+  - 双向透传 RPC 与 `FDP1` 二进制数据包，且每个浏览器连接保持独立的远端身份上下文（`X-Fielddeck-User` / `X-Fielddeck-Role`）；
+  - 后台监视 `stdin` EOF：SSH 隧道或网关进程退出时自动执行 `Kernel.shutdown()` 并退出，不留孤儿进程；另提供 `deploy_remote()` 经 SSH 标准输入流式解包发布归档（零外部包安装）。
+- **多链路端点选择器（`web/link-selector.js` + `api.linkSelector` + `hosts.reportLink`）**：供视频、串流及遥测插件复用。按 `priority`（`lan` < `direct` < `tailscale` < `wan` < `frp` < `relay`）与实时探测 RTT 排名；主链路断线时立即故障切换，主链路健康时受 `minHoldMs`、`hysteresisMs`、`switchMarginMs` 与连续占优次数约束以防止单次抖动引发频繁切路；严格限制在单一 `hostId` 的候选端点内，并将当前生效路径与 RTT 经 `hosts.reportLink`（仅接受校验与有界数值，不信任任意 URL）回报以更新窗格主机角标提示。
 
 ### 4.2　建连、故障与切换
 

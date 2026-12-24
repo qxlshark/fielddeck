@@ -46,7 +46,7 @@ class DevPlugins(unittest.IsolatedAsyncioTestCase):
         return self.peer.ws.messages[-1]
 
     async def test_independent_plugins_and_default_authorization(self):
-        for name, expected in [('files', {'files', 'read', 'write', 'search'}),
+        for name, expected in [('files', {'files', 'read', 'write', 'search', 'files.mkdir', 'files.rename', 'files.delete'}),
                                ('terminal', {'tasks', 'pty-open', 'pty-close', 'pty-resize', 'pty-input'})]:
             kernel = Kernel(SimpleNamespace(root=self.root))
             kernel.install(name)

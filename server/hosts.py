@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 import ipaddress
 import json
 import logging
+import math
 from pathlib import Path
 import re
 import socket
@@ -22,6 +23,8 @@ TRANSPORTS = frozenset({'local', 'ssh', 'peer', 'remote'})
 SSH_KEYS = frozenset({'host', 'port', 'user', 'knownHosts', 'identityFile', 'proxyJump', 'root'})
 REMOTE_KEYS = frozenset({'enabled', 'python', 'dir', 'plugins', 'port'})
 LINK_KEYS = frozenset({'path', 'rttMs', 'loss', 'bandwidthMbps', 'state', 'updatedAt'})
+REPORT_LINK_STATES = frozenset({'direct', 'online', 'relay', 'degraded', 'offline', 'unknown'})
+LINK_PATH_RE = re.compile(r'^[a-z][a-z0-9_-]{0,31}$')
 ENTRY_KEYS = frozenset({
     'id', 'name', 'site', 'transport', 'roles', 'ssh', 'remote',
     'endpoints', 'capabilities', 'online',
@@ -181,6 +184,8 @@ class HostEntry:
     online: bool = False
     generation: int = 1
     link: dict = field(default_factory=dict)
+    missing_requirements: dict[str, list[dict]] = field(default_factory=dict)
+    remote_plugins: tuple[str, ...] = ()
 
     def __post_init__(self):
         if not isinstance(self.id, str) or not HOST_ID_RE.fullmatch(self.id):
@@ -362,7 +367,7 @@ class HostRegistry:
         caps = list(host.capabilities)
         if kernel is not None and user is not None and caps:
             caps = [c for c in caps if c not in kernel.roles or kernel.allowed(user, c)]
-        return {
+        view = {
             'id': host.id,
             'name': host.name,
             'site': host.site,
@@ -375,6 +380,53 @@ class HostRegistry:
             'transportReady': host.transport == 'local' or host.transport in self._transports,
             'remoteEnabled': bool(host.remote and host.remote.get('enabled')),
         }
+        if host.missing_requirements:
+            view['missingRequirements'] = {
+                pid: [dict(item) for item in items]
+                for pid, items in host.missing_requirements.items()
+            }
+        if host.remote_plugins:
+            view['remotePlugins'] = list(host.remote_plugins)
+        return view
+
+    def update_remote_info(
+        self,
+        host_id: str,
+        *,
+        remote_plugins=None,
+        missing_requirements=None,
+    ) -> HostEntry:
+        host = self._hosts.get(host_id)
+        if host is None:
+            raise KeyError(host_id)
+        if remote_plugins is not None:
+            host.remote_plugins = tuple(
+                p for p in dict.fromkeys(remote_plugins)
+                if isinstance(p, str) and PLUGIN_ID_RE.fullmatch(p)
+            )
+        if missing_requirements is not None:
+            cleaned: dict[str, list[dict]] = {}
+            for pid, items in missing_requirements.items():
+                if not isinstance(pid, str) or not PLUGIN_ID_RE.fullmatch(pid):
+                    continue
+                if not isinstance(items, list) or not items:
+                    continue
+                sanitized_items = []
+                for item in items:
+                    if not isinstance(item, dict):
+                        continue
+                    entry = {
+                        'name': str(item.get('name', '')).strip()[:128],
+                        'check': str(item.get('check', '')).strip()[:128],
+                        'hint': str(item.get('hint', '')).strip()[:512],
+                    }
+                    if item.get('required'):
+                        entry['required'] = True
+                    sanitized_items.append(entry)
+                if sanitized_items:
+                    cleaned[pid] = sanitized_items
+            host.missing_requirements = cleaned
+        return host
 
     def list_for(self, user, kernel=None) -> list[dict]:
         return [
@@ -403,7 +455,11 @@ class HostRegistry:
                 if value is not None and (not isinstance(value, str) or len(value) > 64 or _has_control_chars(value)):
                     raise ValueError(f'Invalid link.{key}')
             elif key in ('rttMs', 'loss', 'bandwidthMbps', 'updatedAt'):
-                if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))):
+                if value is not None and (
+                    isinstance(value, bool)
+                    or not isinstance(value, (int, float))
+                    or not math.isfinite(value)
+                ):
                     raise ValueError(f'Invalid link.{key}')
             host.link[key] = value
         if 'updatedAt' not in telemetry:
@@ -444,7 +500,11 @@ class HostRegistry:
         return dict(host.link)
 
     async def close_peer(self, peer) -> None:
+        seen: set[int] = set()
         for name, adapter in list(self._transports.items()):
+            if id(adapter) in seen:
+                continue
+            seen.add(id(adapter))
             close_fn = getattr(adapter, 'close_peer', None)
             if not callable(close_fn):
                 continue
@@ -452,3 +512,53 @@ class HostRegistry:
                 await close_fn(peer)
             except Exception:
                 LOG.exception('Transport %s close_peer failed', name)
+
+
+def validate_reported_link(req: dict) -> dict:
+    """Validate and bound client-reported link telemetry for hosts.reportLink."""
+    if not isinstance(req, dict):
+        raise ValueError('无效的链路遥测请求')
+    allowed_req_keys = {'op', 'id', 'hostId', 'hostGeneration', 'path', 'rttMs', 'loss', 'bandwidthMbps', 'state'}
+    unknown = set(req) - allowed_req_keys
+    if unknown:
+        raise ValueError(f'不支持的链路遥测字段: {", ".join(sorted(unknown))}')
+
+    telemetry: dict = {}
+    if 'path' in req:
+        val = req['path']
+        if val is None:
+            telemetry['path'] = 'unknown'
+        elif isinstance(val, str) and LINK_PATH_RE.fullmatch(val):
+            telemetry['path'] = val
+        else:
+            raise ValueError('无效的链路路径标识')
+    if 'state' in req:
+        val = req['state']
+        if val is None:
+            telemetry['state'] = 'unknown'
+        elif isinstance(val, str) and val in REPORT_LINK_STATES:
+            telemetry['state'] = val
+        else:
+            raise ValueError('无效的链路状态')
+    bounds = (
+        ('rttMs', 0.0, 60000.0, 2),
+        ('loss', 0.0, 100.0, 4),
+        ('bandwidthMbps', 0.0, 100000.0, 2),
+    )
+    for field_name, lo, hi, digits in bounds:
+        if field_name in req:
+            val = req[field_name]
+            if val is None:
+                telemetry[field_name] = None
+            elif (
+                not isinstance(val, bool)
+                and isinstance(val, (int, float))
+                and math.isfinite(val)
+                and lo <= float(val) <= hi
+            ):
+                telemetry[field_name] = round(float(val), digits)
+            else:
+                raise ValueError(f'链路指标 {field_name} 超出合法范围')
+    if not telemetry:
+        raise ValueError('至少需要提供一个链路遥测字段')
+    return telemetry
