@@ -23,7 +23,8 @@ _DENIED = frozenset({
 def public_name(name):
     lower = name.casefold()
     return (name.isprintable() and '\\' not in name and ':' not in name and lower not in _DENIED
-            and not lower.startswith(('.env', '.fielddeck-save-')) and not _PRIVATE.search(lower))
+            and not lower.startswith(('.env', '.fielddeck-save-', '.fielddeck-upload-'))
+            and not _PRIVATE.search(lower))
 
 
 def parts_of(path):

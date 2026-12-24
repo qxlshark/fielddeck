@@ -5,58 +5,88 @@ import {element} from './ui.js';
 
 export function activate(api){
   api.style();
-  const views=new Set();
-  let history=[],pending=false,queued=false,generation=0;
-  function refresh(){
-    if(queued)return;
-    queued=true;
-    queueMicrotask(()=>{queued=false;poll();});
+  const buckets=new Map();
+  function getBucket(hostId='local'){
+    let b=buckets.get(hostId);
+    if(!b){
+      b={hostId,views:new Set(),history:[],pending:false,queued:false,generation:0};
+      buckets.set(hostId,b);
+    }
+    return b;
   }
-  async function poll(){
-    if(!api.isConnected()||document.hidden||pending)return;
-    const active=[...views].map(view=>[view,view.wants?view.wants():{}]).filter(([,want])=>want);
+  function refresh(hostId){
+    if(hostId!==undefined){
+      const b=buckets.get(hostId);
+      if(!b||b.queued)return;
+      b.queued=true;
+      queueMicrotask(()=>{b.queued=false;pollBucket(b);});
+      return;
+    }
+    for(const b of buckets.values())refresh(b.hostId);
+  }
+  async function pollBucket(b){
+    if(!b||!api.isConnected()||document.hidden||b.pending)return;
+    const active=[...b.views].map(view=>[view,view.wants?view.wants():{}]).filter(([,want])=>want);
     if(!active.length)return;
-    const generationAtRequest=generation;
-    pending=true;
+    const generationAtRequest=b.generation;
+    b.pending=true;
     const flags={
       processes:active.some(([,want])=>want.processes),
       connections:active.some(([,want])=>want.connections)
     };
+    const requester=active[0][0].request||((op,fields)=>api.request(op,b.hostId==='local'?fields:{hostId:b.hostId,...fields}));
     try{
-      const sample=await api.request('system.snapshot',flags);
-      if(generationAtRequest!==generation)return;
+      const sample=await requester('system.snapshot',flags);
+      if(generationAtRequest!==b.generation||buckets.get(b.hostId)!==b)return;
       const {timestamp,cpu,memory,gpu,network}=sample;
-      history=history.filter(s=>s.timestamp<timestamp&&s.timestamp>=timestamp-60000);
-      history.push({timestamp,cpu,memory,gpu,network});
+      b.history=b.history.filter(s=>s.timestamp<timestamp&&s.timestamp>=timestamp-60000);
+      b.history.push({timestamp,cpu,memory,gpu,network});
+      api.publish?.('system:'+b.hostId,sample);
       for(const [view] of active){
-        if(!views.has(view))continue;
+        if(!b.views.has(view))continue;
         view.notice.hidden=true;
-        view.draw(sample,history);
+        view.draw(sample,b.history);
       }
     }catch(e){
+      if(buckets.get(b.hostId)!==b)return;
       for(const [view] of active){
-        if(!views.has(view))continue;
+        if(!b.views.has(view))continue;
         view.notice.textContent='采样失败 · '+e.message;
         view.notice.hidden=false;
       }
-    }finally{pending=false;}
+    }finally{b.pending=false;}
+  }
+  function pollAll(){
+    for(const b of [...buckets.values()])pollBucket(b);
   }
   function mount(create){
     return (el,ctx)=>{
+      const hostId=ctx.hostId||'local';
+      const b=getBucket(hostId);
       const root=element('div','sys-pane'),notice=element('div','sys-notice','正在读取设备信息…');
       el.append(notice,root);
       let topic='';
-      const view=create(root,{...ctx,setTopic(value){topic=value;ctx.setTopic(value);}},{...api,refresh});
-      view.notice=notice;views.add(view);refresh();
+      const view=create(root,{...ctx,hostId,setTopic(value){topic=value;ctx.setTopic(value);}},
+        {...api,refresh:()=>refresh(hostId)});
+      view.notice=notice;
+      view.hostId=hostId;
+      view.request=ctx.request;
+      b.views.add(view);
+      refresh(hostId);
       return {
         resize:view.resize,
-        destroy(){views.delete(view);},
+        destroy(){
+          b.views.delete(view);
+          if(!b.views.size)buckets.delete(hostId);
+        },
         topic:()=>topic
       };
     };
   }
-  api.on('tick',poll);
-  api.on('disconnect',()=>{generation++;history=[];});
+  api.on('tick',pollAll);
+  api.on('disconnect',()=>{
+    for(const b of buckets.values()){b.generation++;b.history=[];}
+  });
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
   api.pane({type:'overview',title:'设备概述',icon:'host',permission:'system.read',aliases:['fastfetch','主机','系统'],
     description:'查看硬件、系统、运行时间、存储与传感器',mount:mount(overview),detailWidth:350,detailHeight:342});

@@ -80,7 +80,7 @@ class PluginAPI:
 
     def operation(self, name, permission, handler, *, background=False):
         self._guard(permission)
-        if not IDENTIFIER.fullmatch(name) or name in self.kernel.ops or name in {'auth', 'hello', 'error', 'hosts.list', 'hosts.link'}:
+        if not IDENTIFIER.fullmatch(name) or name in self.kernel.ops or name in {'auth', 'hello', 'error', 'hosts.list', 'hosts.link', 'hosts.probe'}:
             raise ValueError(f'Invalid or duplicate operation {name}')
         self.kernel.ops[name] = Operation(self.id, permission, handler, background)
 
@@ -173,6 +173,8 @@ class Kernel:
         self.hello_data, self.health_data = {}, {}
         self.clients = set()
         self.hosts = HostRegistry()
+        from transports.ssh import SshTransport
+        self.hosts.register_transport('ssh', SshTransport(self))
         hosts_path = getattr(args, 'hosts', None)
         if hosts_path:
             self.hosts.load_file(Path(hosts_path), optional=False)
@@ -320,6 +322,16 @@ class Kernel:
         await asyncio.gather(*(p.ws.close(code=1001, message=b'Shutdown') for p in tuple(self.clients)),
                              return_exceptions=True)
         await self.emit('shutdown')
+        for transport_name in ('ssh', 'peer', 'remote'):
+            adapter = self.hosts.get_transport(transport_name)
+            close_fn = getattr(adapter, 'shutdown', None) if adapter is not None else None
+            if callable(close_fn):
+                try:
+                    res = close_fn()
+                    if asyncio.iscoroutine(res):
+                        await res
+                except Exception:
+                    LOG.exception('Transport %s shutdown failed', transport_name)
 
 
 class Peer:
@@ -428,6 +440,36 @@ class Peer:
                 'endpoints': [ep.to_dict() for ep in host.endpoints],
                 'link': dict(host.link),
             })
+        if name == 'hosts.probe':
+            host_id = req.get('hostId', 'local')
+            if not isinstance(host_id, str) or not HOST_ID_RE.fullmatch(host_id):
+                return await self.error(req, 'invalid', '无效的主机标识')
+            host = self.kernel.hosts.get(host_id)
+            if host is None:
+                return await self.error(req, 'host_unknown', f'未知主机: {host_id}')
+            if not self.kernel.hosts.allowed(self.user, host_id):
+                return await self.error(req, 'forbidden', '当前账号无权访问此主机')
+
+            async def run_probe():
+                try:
+                    link = await self.kernel.hosts.probe(host_id)
+                    await self.send({
+                        'op': 'hosts.probe',
+                        'id': req.get('id'),
+                        'hostId': host.id,
+                        'online': host.online,
+                        'generation': host.generation,
+                        'transport': host.transport,
+                        'transportReady': host.transport == 'local' or self.kernel.hosts.get_transport(host.transport) is not None,
+                        'link': dict(link or host.link),
+                    })
+                except RequestError as exc:
+                    await self.error(req, exc.code, str(exc))
+                except Exception:
+                    LOG.exception('Host probe failed for %s', host_id)
+                    await self.error(req, 'internal', '主机连通性探测失败')
+
+            return await self._run_operation(Operation('core', 'hosts.probe', None, True), run_probe(), req)
 
         operation = self.kernel.ops.get(name) if isinstance(name, str) else None
         if not operation:

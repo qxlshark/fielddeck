@@ -27,8 +27,17 @@ export function activate(api){
   api.style('vendor/xterm.css');
   api.style();
   const sessions=new Map();
-  function session(id){
-    if(!sessions.has(id))sessions.set(id,{id,queue:'',active:false,status:'idle'});
+  function sendFor(s,msg){
+    if(s.send)return s.send(msg);
+    const hostId=s.hostId||'local';
+    if(hostId==='local')return api.send(msg);
+    const h=api.host?.(hostId);
+    const payload={hostId,...msg};
+    if(h?.generation!=null)payload.hostGeneration=h.generation;
+    return api.send(payload);
+  }
+  function session(id,hostId='local'){
+    if(!sessions.has(id))sessions.set(id,{id,hostId,send:null,queue:'',active:false,status:'idle'});
     return sessions.get(id);
   }
   function open(s,command){
@@ -36,29 +45,36 @@ export function activate(api){
     s.cols=s.term?.cols||80;s.rows=s.term?.rows||24;
     const msg={op:'pty-open',id:s.id,cols:s.cols,rows:s.rows};
     if(command!==undefined)msg.command=command;
-    if(api.send(msg)){s.status='opening';return true;}
+    if(sendFor(s,msg)){s.status='opening';return true;}
     s.status='exited';output(s,'\r\n[连接不可用，按 Enter 打开 Bash]\r\n');
     return false;
   }
   function launch(command,title='Bash'){
     if(typeof command!=='string'||!command.trim()||command.length>8192||command.includes('\0'))
       throw Error('请输入有效的 Bash 命令，最多 8192 字符');
+    const targetHost=api.activeHost?.()||'local';
     // Never put Bash source in pane params, a tab title or the retained session.
-    return api.openPane('terminal',{title,beforeOpen:id=>{
-      if(sessions.has(id))return false;
-      if(open(session(id),command))return true;
-      sessions.delete(id);return false;
-    }});
+    return api.openPane('terminal',{
+      title,
+      ...(targetHost!=='local'?{hostId:targetHost}:{}),
+      beforeOpen:id=>{
+        if(sessions.has(id))return false;
+        if(open(session(id,targetHost),command))return true;
+        sessions.delete(id);return false;
+      }
+    });
   }
   function syncSize(s){
     if(!s.active||s.status!=='open'||!s.term)return;
     const {cols,rows}=s.term;
     if(cols===s.cols&&rows===s.rows)return;
-    if(api.send({op:'pty-resize',id:s.id,cols,rows})){s.cols=cols;s.rows=rows;}
+    if(sendFor(s,{op:'pty-resize',id:s.id,cols,rows})){s.cols=cols;s.rows=rows;}
   }
   api.on('message',m=>{
     const s=sessions.get(m.id);
     if(!s)return;
+    const msgHost=typeof m.hostId==='string'?m.hostId:'local';
+    if((s.hostId||'local')!==msgHost)return;
     if(m.op==='pty-data'&&typeof m.data==='string')output(s,m.data);
     if(m.op==='pty-open'){s.status='open';syncSize(s);}
     if(m.op==='pty-exit'){
@@ -79,14 +95,17 @@ export function activate(api){
   api.on('release',(id,type)=>{
     const s=sessions.get(id);
     if(type!=='terminal'||!s)return;
-    if(s.status==='opening'||s.status==='open')api.send({op:'pty-close',id});
+    if(s.status==='opening'||s.status==='open')sendFor(s,{op:'pty-close',id});
     s.term?.dispose();s.holder?.remove();sessions.delete(id);
   });
   api.on('theme',mode=>{
     for(const s of sessions.values())if(s.term)s.term.options.theme=colors[mode];
   });
   function mount(el,ctx){
-    const s=session(ctx.id),root=document.createElement('div'),waiting=document.createElement('span');
+    const hostId=ctx.hostId||'local';
+    const s=session(ctx.id,hostId),root=document.createElement('div'),waiting=document.createElement('span');
+    s.hostId=hostId;
+    s.send=ctx.send||null;
     root.className='rv-terminal';root.dataset.inputOwner='terminal';
     waiting.className='terminal-wait';waiting.textContent='正在加载终端…';
     root.append(waiting);el.append(root);
@@ -106,7 +125,7 @@ export function activate(api){
         s.term.onData(data=>{
           if(!s.active||!api.isConnected())return;
           if(s.status==='exited'&&data==='\r')open(s);
-          else if(s.status==='open')api.send({op:'pty-input',id:s.id,data});
+          else if(s.status==='open')sendFor(s,{op:'pty-input',id:s.id,data});
         });
         s.term.onResize(()=>syncSize(s));
       }else{
@@ -118,7 +137,7 @@ export function activate(api){
       if(s.status==='idle')open(s);
     }
     attach().catch(e=>{if(!ctx.signal.aborted){waiting.hidden=false;waiting.textContent=e.message;}});
-    return {resize,destroy(){s.active=false;s.holder?.remove();root.remove();}};
+    return {resize,destroy(){s.active=false;s.send=null;s.holder?.remove();root.remove();}};
   }
   api.pane({type:'terminal',title:'Bash 终端',icon:'terminal',topic:'PTY',permission:'terminal.run',
     description:'在设备工作目录中打开交互式 Bash',mount});
@@ -130,7 +149,8 @@ export function activate(api){
     empty:'输入要在远端 Bash 中运行的命令',permission:'terminal.run',
     query:command=>[{icon:'terminal',tag:'Bash',title:command,description:'在新终端中运行',action:()=>launch(command)}]});
   api.tasks(async()=>{
-    const {tasks}=await api.request('tasks');
+    const targetHost=api.activeHost?.()||'local';
+    const {tasks}=await api.request('tasks',targetHost==='local'?{}:{hostId:targetHost});
     return tasks.map(task=>({...task,icon:'terminal',description:task.description||task.command,
       action:()=>launch(task.command,task.title)}));
   });

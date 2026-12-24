@@ -17,7 +17,7 @@
   background:transparent;color:var(--muted);
 }
 .rv-files .file-tool:enabled:hover {background:var(--raised);color:var(--title)}
-.rv-files .file-tool:last-child:enabled {color:var(--accent)}
+.rv-files .file-tool-save:enabled {color:var(--accent)}
 .rv-files .rv-path,.rv-files .rv-entry-name,.rv-files .file-status span {
   min-width:0;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;
 }
@@ -25,16 +25,36 @@
 .rv-files .file-dirty {flex:none;color:var(--accent);font-size:10px}
 .rv-files .rv-file-content {display:flex;min-height:0;flex:1;overflow:hidden}
 .rv-files .file-list {min-width:0;flex:1;overflow:auto;scrollbar-width:thin;padding:4px 0}
+.rv-files .file-list.drop-active {
+  outline:2px dashed var(--accent);outline-offset:-4px;background:var(--tint);
+}
 .rv-files .with-editor .file-list {
   flex:0 0 clamp(160px,24%,265px);border-right:1px solid var(--line);background:var(--side);
 }
+.rv-files .rv-file-row {
+  display:flex;align-items:center;width:100%;position:relative;
+}
+.rv-files .rv-file-row:hover {background:var(--raised)}
 .rv-files .rv-file-entry {
-  display:flex;align-items:center;width:100%;padding:5px 10px;gap:8px;
+  display:flex;align-items:center;flex:1;min-width:0;padding:5px 10px;gap:8px;
   border:0;color:var(--text);background:transparent;text-align:left;
 }
-.rv-files .rv-file-entry:hover {background:var(--raised);color:var(--title)}
+.rv-files .rv-file-row:hover .rv-file-entry {color:var(--title)}
 .rv-files .rv-file-entry[aria-current] {background:var(--tint);color:var(--accent)}
 .rv-files .rv-file-entry:focus-visible {outline-offset:-2px}
+.rv-files .rv-entry-actions {
+  display:flex;align-items:center;gap:2px;padding-right:6px;flex:none;
+  opacity:0;transition:opacity .12s ease;
+}
+.rv-files .rv-file-row:hover .rv-entry-actions,
+.rv-files .rv-file-row:focus-within .rv-entry-actions {opacity:1}
+.rv-files .rv-entry-op {
+  display:grid;place-items:center;border:0;padding:4px;border-radius:3px;
+  background:transparent;color:var(--muted);cursor:pointer;
+}
+.rv-files .rv-entry-op:hover {background:var(--panel);color:var(--title)}
+.rv-files .rv-entry-op.danger:hover {color:var(--red);background:var(--redbg)}
+.rv-files .with-editor .rv-entry-actions {display:none}
 .rv-files .rv-folder-icon,.rv-files .rv-file-icon {display:flex;flex:none;color:var(--muted)}
 .rv-files .rv-folder-icon {color:var(--folder)}
 .rv-files .rv-entry-name {flex:1}
@@ -78,6 +98,7 @@
 .rv-files .cm-editor .cm-panel input {max-width:90%}
 .pane-body[data-detail=summary] .rv-files .with-editor .file-list,
 .pane-body[data-detail=summary] .rv-files .rv-file-entry small,
+.pane-body[data-detail=summary] .rv-files .rv-entry-actions,
 .pane-body[data-detail=summary] .rv-files .file-status span:not(:first-child) {display:none}
 .pane-body[data-detail=summary] .rv-files .file-status {padding:2px 8px}
 .pane-body[data-detail=summary] .rv-files .file-status span:first-child {max-width:100%}

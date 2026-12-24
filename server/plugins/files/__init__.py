@@ -4,6 +4,7 @@ import threading
 
 from host_tools import read_text
 from .browse import list_files, search_workspace
+from .manage import delete_local, download_file, mkdir_local, rename_local, upload_file
 from .save import save_text
 
 
@@ -17,6 +18,18 @@ async def browse_request(peer, req):
 
 async def save_request(peer, req):
     return await asyncio.to_thread(save_text, peer.root, req.get('path'), req.get('version'), req.get('text'))
+
+
+async def mkdir_request(peer, req):
+    return await asyncio.to_thread(mkdir_local, peer.root, req.get('path'))
+
+
+async def rename_request(peer, req):
+    return await asyncio.to_thread(rename_local, peer.root, req.get('path'), req.get('newPath'))
+
+
+async def delete_request(peer, req):
+    return await asyncio.to_thread(delete_local, peer.root, req.get('path'))
 
 
 async def search(peer, req):
@@ -40,3 +53,6 @@ def setup(api):
         api.operation(op, 'files.read', browse_request, background=True)
     api.operation('search', 'files.read', search, background=True)
     api.operation('write', 'files.write', save_request, background=True)
+    api.operation('files.mkdir', 'files.write', mkdir_request, background=True)
+    api.operation('files.rename', 'files.write', rename_request, background=True)
+    api.operation('files.delete', 'files.write', delete_request, background=True)

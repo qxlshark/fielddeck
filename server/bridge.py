@@ -14,17 +14,54 @@ from pathlib import Path, PurePosixPath
 import re
 import ssl
 import time
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 from aiohttp import web
 
+from hosts import HOST_ID_RE
 import identity
-from kernel import Kernel, Peer, PROJECT
+from kernel import Kernel, Peer, PROJECT, RequestError
 from manifest import PLUGIN_ID, parse_plugin_dirs
 from plugins import DEFAULT_PLUGINS
 
 STATIC = PROJECT / 'web'
 PUBLIC = frozenset({'/login.css', '/login.js'})
+DEFAULT_MAX_UPLOAD_BYTES = 64 * 1024 * 1024
+
+_ERROR_HTTP_STATUS = {
+    'forbidden': 403,
+    'restricted': 403,
+    'not_found': 404,
+    'host_unknown': 404,
+    'exists': 409,
+    'conflict': 409,
+    'not_empty': 409,
+    'size': 413,
+    'invalid': 400,
+    'unsupported': 501,
+    'transport_unavailable': 503,
+    'offline': 503,
+    'timeout': 504,
+}
+
+
+def _content_disposition(filename: str) -> str:
+    ascii_name = re.sub(r'[^A-Za-z0-9._-]', '_', filename)[:128] or 'download'
+    encoded = quote(filename, safe='')
+    return f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{encoded}'
+
+
+def _max_upload_bytes() -> int:
+    raw = os.environ.get('FIELDDECK_MAX_UPLOAD_BYTES')
+    if not raw:
+        return DEFAULT_MAX_UPLOAD_BYTES
+    try:
+        value = int(raw)
+        if value > 0:
+            return value
+    except ValueError:
+        pass
+    return DEFAULT_MAX_UPLOAD_BYTES
 
 
 def same_origin(request):
@@ -61,7 +98,10 @@ class Gateway:
             if not same_origin(request):
                 return error('请求来源不匹配', 403)
         if request.method == 'POST':
-            if request.content_type != 'application/json' or request.headers.get('X-Fielddeck') != '1':
+            if request.path == '/api/files/upload':
+                if request.content_type != 'application/octet-stream' or request.headers.get('X-Fielddeck') != '1':
+                    return error('需要同源二进制上传请求', 403)
+            elif request.content_type != 'application/json' or request.headers.get('X-Fielddeck') != '1':
                 return error('需要同源 JSON 请求', 403)
         if request.path in PUBLIC or request.path == '/api/login':
             return await handler(request)
@@ -218,6 +258,113 @@ class Gateway:
         return web.json_response(dict(self.kernel.bootstrap(user), ok=True, clients=len(self.kernel.clients),
                                       extensions=self.kernel.metadata(user, health=True)))
 
+    async def file_download(self, request):
+        user = request['identity']
+        if not self.kernel.allowed(user, 'files.read'):
+            return error('当前账号没有文件读取权限', 403)
+        host_id = request.query.get('hostId', 'local')
+        if not HOST_ID_RE.fullmatch(host_id):
+            return error('无效的主机标识', 400)
+        rel_path = request.query.get('path', '')
+        if not rel_path:
+            return error('缺少文件路径', 400)
+
+        stream = None
+        try:
+            if host_id == 'local':
+                from plugins.files.manage import download_file as local_download
+                filename, size, stream = await asyncio.to_thread(local_download, self.kernel.root, rel_path)
+            else:
+                host = self.kernel.hosts.get(host_id)
+                if host is None:
+                    return error(f'未知主机: {host_id}', 404)
+                if not self.kernel.hosts.allowed(user, host_id):
+                    return error('当前账号无权访问此主机', 403)
+                if host.capabilities and 'files.read' not in host.capabilities:
+                    return error(f'主机 {host.name} 未开放文件读取能力', 403)
+                adapter = self.kernel.hosts.get_transport(host.transport)
+                dl_fn = getattr(adapter, 'download_file', None) if adapter is not None else None
+                if not callable(dl_fn):
+                    return error(f'主机 {host.name} 的传输适配器不支持文件下载', 503)
+                filename, size, stream = await dl_fn(host, rel_path)
+
+            response = web.StreamResponse(
+                status=200,
+                headers={
+                    'Content-Type': 'application/octet-stream',
+                    'Content-Disposition': _content_disposition(filename),
+                    'Content-Length': str(size),
+                    'X-Content-Type-Options': 'nosniff',
+                },
+            )
+            await response.prepare(request)
+            while True:
+                chunk = await asyncio.to_thread(stream.read, 65536)
+                if not chunk:
+                    break
+                await response.write(chunk)
+            await response.write_eof()
+            return response
+        except RequestError as exc:
+            return error(str(exc), _ERROR_HTTP_STATUS.get(exc.code, 400))
+        except FileNotFoundError:
+            return error('文件不存在', 404)
+        except ValueError as exc:
+            return error(str(exc), 400)
+        except OSError as exc:
+            return error(exc.strerror or '文件读取失败', 500)
+        finally:
+            if stream is not None:
+                with contextlib.suppress(Exception):
+                    await asyncio.to_thread(stream.close)
+
+    async def file_upload(self, request):
+        user = request['identity']
+        if not self.kernel.allowed(user, 'files.write'):
+            return error('当前账号没有文件写入权限', 403)
+        host_id = request.query.get('hostId', 'local')
+        if not HOST_ID_RE.fullmatch(host_id):
+            return error('无效的主机标识', 400)
+        rel_dir = request.query.get('path', '/')
+        filename = request.query.get('name', '')
+        overwrite = request.query.get('overwrite', '1') != '0'
+        if not filename:
+            return error('缺少上传文件名', 400)
+        max_bytes = _max_upload_bytes()
+        if request.content_length is not None and request.content_length > max_bytes:
+            return error(f'上传文件超过上限 ({max_bytes} 字节)', 413)
+
+        try:
+            if host_id == 'local':
+                from plugins.files.manage import upload_file as local_upload
+                result = await local_upload(
+                    self.kernel.root, rel_dir, filename, request.content, max_bytes, overwrite=overwrite
+                )
+            else:
+                host = self.kernel.hosts.get(host_id)
+                if host is None:
+                    return error(f'未知主机: {host_id}', 404)
+                if not self.kernel.hosts.allowed(user, host_id):
+                    return error('当前账号无权访问此主机', 403)
+                if host.capabilities and 'files.write' not in host.capabilities:
+                    return error(f'主机 {host.name} 未开放文件写入能力', 403)
+                adapter = self.kernel.hosts.get_transport(host.transport)
+                ul_fn = getattr(adapter, 'upload_file', None) if adapter is not None else None
+                if not callable(ul_fn):
+                    return error(f'主机 {host.name} 的传输适配器不支持文件上传', 503)
+                result = await ul_fn(
+                    host, rel_dir, filename, request.content, max_bytes, overwrite=overwrite
+                )
+            return web.json_response({'ok': True, 'path': result['path'], 'size': result['size']})
+        except RequestError as exc:
+            return error(str(exc), _ERROR_HTTP_STATUS.get(exc.code, 400))
+        except FileNotFoundError:
+            return error('目标目录不存在', 404)
+        except ValueError as exc:
+            return error(str(exc), 400)
+        except OSError as exc:
+            return error(exc.strerror or '文件写入失败', 500)
+
     async def socket(self, request):
         ws = web.WebSocketResponse(heartbeat=15,max_msg_size=2*1024*1024,compress=True)
         await ws.prepare(request)
@@ -274,6 +421,8 @@ class Gateway:
         app.router.add_post('/api/password',self.password)
         app.router.add_get('/api/bootstrap',self.bootstrap)
         app.router.add_get('/api/health',self.health)
+        app.router.add_get('/api/files/download',self.file_download)
+        app.router.add_post('/api/files/upload',self.file_upload)
         app.router.add_get('/ws',self.socket)
         for path in self.kernel.streams:
             app.router.add_get(path,self.stream)

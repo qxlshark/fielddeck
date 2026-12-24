@@ -262,10 +262,16 @@ async def run_live(root: pathlib.Path, hosts_file: pathlib.Path, pwd: str):
         assert resp['op'] == 'error' and resp['code'] == 'forbidden'
         assert local_calls == []
 
-        # Transport adapter not registered yet -> transport_unavailable, never local
-        await ws_op.send_json({'op': 'example.read', 'id': 'tr1', 'hostId': 'robot-b'})
+        # Unregistered transport adapter (remote on edge-c) -> transport_unavailable, never local
+        await ws_op.send_json({'op': 'example.read', 'id': 'tr1', 'hostId': 'edge-c'})
         resp = await ws_op.receive_json()
         assert resp['op'] == 'error' and resp['code'] == 'transport_unavailable'
+        assert local_calls == []
+
+        # Built-in SshTransport is registered automatically; unsupported custom op never falls back to local
+        await ws_op.send_json({'op': 'example.read', 'id': 'tr2', 'hostId': 'robot-b'})
+        resp = await ws_op.receive_json()
+        assert resp['op'] == 'error' and resp['code'] == 'unsupported'
         assert local_calls == []
 
         # Local op still works normally
