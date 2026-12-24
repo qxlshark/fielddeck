@@ -98,6 +98,41 @@ PC 上仅需浏览器。要访问异地 B，首选在 A 和 B 两台网关上装
 
 [现有画布](../web/workspace.js)保存在本地 `fielddeck.workspace.v2`。初次迁移把旧窗口绑定到当前已核验的设备，并同步修改复制、校验和另存为逻辑。共享模板按工作台和权限开放，无需给每个人建一套。跨入口迁移可先显式导出和导入模板，后续再同步版本。浏览器的 [localStorage 按源分隔](https://developer.mozilla.org/en-US/docs/Web/API/Window/localStorage)，换入口不会自动出现原来的布局。焦点、临时会话、令牌、终端缓冲区和未保存正文均不入模板。看到布局也要单独检查读文件、操作服务和驾驶权限。规模变大后优先用标签、分组和搜索。
 
+### 4.1.1　多机目录配置（`hosts.json`）
+
+网关内置 `local` 主机，并可通过 `--hosts`、`FIELDDECK_HOSTS` 或 `<config_dir>/hosts.json` 加载管理员预登记的多机目录（支持 `{"hosts": [...]}` 或 JSON 数组）：
+
+```json
+{
+  "hosts": [
+    {
+      "id": "robot-b",
+      "name": "Lab Robot B",
+      "site": "lab-west",
+      "transport": "ssh",
+      "roles": ["operator"],
+      "ssh": {
+        "host": "192.0.2.20",
+        "port": 22,
+        "user": "fieldops",
+        "knownHosts": "/etc/fielddeck/known_hosts",
+        "identityFile": "/etc/fielddeck/keys/robot_b_ed25519"
+      },
+      "endpoints": [
+        { "kind": "lan", "url": "https://192.0.2.20:8765", "priority": 10 },
+        { "kind": "tailscale", "url": "https://device.example.invalid:8765", "priority": 20 }
+      ],
+      "capabilities": ["system.read", "files.read", "terminal.run"]
+    }
+  ]
+}
+```
+
+- `id` 必须匹配 `^[a-z][a-z0-9_-]{0,31}$`，禁止重复或覆写内置 `local`。
+- `ssh` 仅留存服务端，严格拒绝以 `-` 开头的参数注入；浏览器侧的 `/api/bootstrap`、`hosts.list` 与 `hosts.link` 只返回脱敏公开视图（不含 `ssh` 及服务端路径）。
+- `endpoints` 仅允许 `https://`、`wss://` 或回环 `http://`/`ws://` 地址，按 `priority` 升序排列。
+- 目标主机未知、无权限、未开放对应能力、传输适配器未启用或连接代次（`hostGeneration`）过期时，内核明确返回错误，绝不静默回退到 `local`。
+
 ### 4.2　建连、故障与切换
 
 - **选入口。** 首次实现允许用户选站点和固定本地路径。只测试已登记、策略允许的候选，验证 TLS、设备身份和权限，再比较实际响应。认证失败应提示登录或拒绝访问，不能当作网络失败去尝试权限更宽的入口。由 Tailscale 管理的底层路径交给它选，应用避免并排重复拉两路视频。

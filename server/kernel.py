@@ -16,6 +16,7 @@ import types
 
 from aiohttp import WSMsgType
 
+from hosts import HOST_ID_RE, HostRegistry
 from manifest import (
     PLUGIN_ID,
     PluginManifest,
@@ -79,7 +80,7 @@ class PluginAPI:
 
     def operation(self, name, permission, handler, *, background=False):
         self._guard(permission)
-        if not IDENTIFIER.fullmatch(name) or name in self.kernel.ops or name in {'auth', 'hello', 'error'}:
+        if not IDENTIFIER.fullmatch(name) or name in self.kernel.ops or name in {'auth', 'hello', 'error', 'hosts.list', 'hosts.link'}:
             raise ValueError(f'Invalid or duplicate operation {name}')
         self.kernel.ops[name] = Operation(self.id, permission, handler, background)
 
@@ -171,6 +172,14 @@ class Kernel:
         self.hooks = {name: [] for name in ('startup', 'shutdown', 'connect', 'disconnect')}
         self.hello_data, self.health_data = {}, {}
         self.clients = set()
+        self.hosts = HostRegistry()
+        hosts_path = getattr(args, 'hosts', None)
+        if hosts_path:
+            self.hosts.load_file(Path(hosts_path), optional=False)
+        else:
+            state_dir = getattr(args, 'state', None)
+            if state_dir:
+                self.hosts.load_file(Path(state_dir).parent / 'hosts.json', optional=True)
 
     def _load_setup(self, name, manifest):
         if manifest is not None and not manifest.source_dir.is_relative_to(BUILTIN_SERVER_PLUGINS.resolve()):
@@ -279,6 +288,7 @@ class Kernel:
             apiVersion=2,
             hostname=socket.gethostname(),
             hostId='local',
+            hosts=self.hosts.list_for(user, self),
             user={'name': user.username, 'role': user.role},
             plugins=enabled,
             pluginMeta=plugin_meta,
@@ -363,23 +373,100 @@ class Peer:
             LOG.exception('Operation %s failed', req['op'])
             await self.error(req, 'internal', '插件执行失败，请检查服务日志')
 
+    async def invoke_remote(self, adapter, host, operation, req):
+        try:
+            result = await adapter.invoke(self, host, operation, req)
+            if result is not None:
+                await self.send(dict(result, op=req['op'], id=req.get('id'), hostId=host.id))
+        except RequestError as exc:
+            await self.error(req, exc.code, str(exc))
+        except (ValueError, OSError, OverflowError, asyncio.TimeoutError) as exc:
+            reason = exc.strerror if isinstance(exc, OSError) else str(exc)
+            await self.error(req, 'invalid', reason or '请求超时或操作失败')
+        except Exception:
+            LOG.exception('Remote operation %s on %s failed', req['op'], host.id)
+            await self.error(req, 'internal', '远端操作执行失败，请检查服务日志')
+
+    async def _run_operation(self, operation, coro, req):
+        if operation.background:
+            if len(self.background) >= 16:
+                coro.close()
+                return await self.error(req, 'busy', '并发操作过多，请稍后重试')
+            job = self.spawn(coro)
+            self.background.add(job)
+            job.add_done_callback(self.background.discard)
+        else:
+            await coro
+
     async def dispatch(self, req):
+        if 'id' in req and (not isinstance(req['id'], str) or len(req['id']) > 128):
+            return await self.error(req, 'invalid', '请求标识无效')
         name = req.get('op')
+        if name == 'hosts.list':
+            return await self.send({
+                'op': 'hosts.list',
+                'id': req.get('id'),
+                'hosts': self.kernel.hosts.list_for(self.user, self.kernel),
+            })
+        if name == 'hosts.link':
+            host_id = req.get('hostId', 'local')
+            if not isinstance(host_id, str) or not HOST_ID_RE.fullmatch(host_id):
+                return await self.error(req, 'invalid', '无效的主机标识')
+            host = self.kernel.hosts.get(host_id)
+            if host is None:
+                return await self.error(req, 'host_unknown', f'未知主机: {host_id}')
+            if not self.kernel.hosts.allowed(self.user, host_id):
+                return await self.error(req, 'forbidden', '当前账号无权访问此主机')
+            return await self.send({
+                'op': 'hosts.link',
+                'id': req.get('id'),
+                'hostId': host.id,
+                'online': host.online,
+                'generation': host.generation,
+                'transport': host.transport,
+                'transportReady': host.transport == 'local' or self.kernel.hosts.get_transport(host.transport) is not None,
+                'endpoints': [ep.to_dict() for ep in host.endpoints],
+                'link': dict(host.link),
+            })
+
         operation = self.kernel.ops.get(name) if isinstance(name, str) else None
         if not operation:
             return await self.error(req, 'unknown', '操作不可用')
         if not self.can(operation.permission):
             return await self.error(req, 'forbidden', '当前账号没有此操作权限')
-        if 'id' in req and (not isinstance(req['id'], str) or len(req['id']) > 128):
-            return await self.error(req, 'invalid', '请求标识无效')
-        if operation.background:
-            if len(self.background) >= 16:
-                return await self.error(req, 'busy', '并发操作过多，请稍后重试')
-            job = self.spawn(self.invoke(operation, req))
-            self.background.add(job)
-            job.add_done_callback(self.background.discard)
-        else:
-            await self.invoke(operation, req)
+
+        host_id = req.get('hostId', 'local')
+        if not isinstance(host_id, str) or not HOST_ID_RE.fullmatch(host_id):
+            return await self.error(req, 'invalid', '无效的主机标识')
+
+        if host_id == 'local':
+            if 'hostGeneration' in req and req['hostGeneration'] is not None:
+                gen = req['hostGeneration']
+                if isinstance(gen, bool) or not isinstance(gen, int):
+                    return await self.error(req, 'invalid', '无效的连接代次')
+                local_host = self.kernel.hosts.get('local')
+                if local_host is not None and gen != local_host.generation:
+                    return await self.error(req, 'stale_generation', '目标主机连接已切换，请重试')
+            return await self._run_operation(operation, self.invoke(operation, req), req)
+
+        # Remote host routing: NEVER silently fall back to local.
+        host = self.kernel.hosts.get(host_id)
+        if host is None:
+            return await self.error(req, 'host_unknown', f'未知主机: {host_id}')
+        if not self.kernel.hosts.allowed(self.user, host_id):
+            return await self.error(req, 'forbidden', '当前账号无权访问此主机')
+        if host.capabilities and operation.permission not in host.capabilities:
+            return await self.error(req, 'forbidden', f'主机 {host.name} 未开放此能力')
+        if 'hostGeneration' in req and req['hostGeneration'] is not None:
+            gen = req['hostGeneration']
+            if isinstance(gen, bool) or not isinstance(gen, int):
+                return await self.error(req, 'invalid', '无效的连接代次')
+            if gen != host.generation:
+                return await self.error(req, 'stale_generation', '目标主机连接已切换，请重试')
+        adapter = self.kernel.hosts.get_transport(host.transport)
+        if adapter is None:
+            return await self.error(req, 'transport_unavailable', f'主机 {host.name} 的传输适配器 ({host.transport}) 尚未启用')
+        return await self._run_operation(operation, self.invoke_remote(adapter, host, operation, req), req)
 
     async def run(self):
         self.kernel.clients.add(self)
@@ -401,6 +488,7 @@ class Peer:
         finally:
             self.kernel.clients.discard(self)
             await self.kernel.emit('disconnect', self)
+            await self.kernel.hosts.close_peer(self)
             jobs = list(self.jobs)
             for job in jobs:
                 job.cancel()

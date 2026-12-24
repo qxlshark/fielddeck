@@ -37,6 +37,16 @@ export function pluginHost(boot,services){
   const providers=new Map(),tasks=[],settings=[],tools=[],inputs=new Map(),topicSubs=[],loaded=[],failures=[];
   const router=inputRouter(inputs,services,boot.hostId||'local');
   const can=permission=>!permission||Object.values(boot.plugins).some(perms=>perms.includes(permission));
+  const defaultHosts=Array.isArray(boot.hosts)&&boot.hosts.length
+    ?boot.hosts.map(h=>({...h}))
+    :[{id:boot.hostId||'local',name:boot.hostname||boot.hostId||'local',site:'',transport:'local',online:true,generation:1,endpoints:[],capabilities:[],link:{path:'local',rttMs:0,loss:0,bandwidthMbps:null,state:'direct',updatedAt:null}}];
+  const listHosts=()=>typeof services.hosts==='function'?services.hosts():defaultHosts.map(h=>({...h}));
+  const getHost=(hostId=boot.hostId||'local')=>{
+    if(typeof services.host==='function')return services.host(hostId);
+    return listHosts().find(h=>h.id===hostId)||null;
+  };
+  const activeHost=()=>typeof services.activeHost==='function'?services.activeHost():(boot.hostId||'local');
+  const setPaneHost=(paneId,hostId)=>services.setPaneHost?.(paneId,hostId);
   function publishTopic(topic,data,meta={},sourcePlugin=null){
     if(typeof topic!=='string'||!topicName.test(topic))throw Error('无效的主题名 '+topic);
     const info={...(meta&&typeof meta==='object'?meta:{}),topic};
@@ -87,7 +97,7 @@ export function pluginHost(boot,services){
     const api=Object.freeze({
       id,version:boot.apiVersion,user:boot.user,hostId:boot.hostId,hostname:boot.hostname,
       manifest:boot.pluginMeta?.[id]||null,
-      ...services,can,leaf,split,icon,emit,
+      ...services,hosts:listHosts,host:getHost,activeHost,setPaneHost,can,leaf,split,icon,emit,
       extension:()=>services.extension(id),
       hasPane:type=>panes.has(type),
       pane(def){

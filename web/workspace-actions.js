@@ -71,9 +71,9 @@ export function workspaceActions({state,open,dialog,saveActive,activate,dropCanv
       }else refresh();
     }});
   }
-  function openPane(type,{title,icon,params,beforeOpen}={}){
-    if(openFloating)return openFloating(type,{title,icon,params,beforeOpen});
-    const root=leaf(type);
+  function openPane(type,{title,icon,params,beforeOpen,hostId}={}){
+    if(openFloating)return openFloating(type,{title,icon,params,beforeOpen,hostId});
+    const root=leaf(type,hostId);
     if(params)root.params=structuredClone(params);
     if(beforeOpen?.(root.id)===false)throw Error('连接尚未就绪，请重试。');
     addTab(makeCanvas(title,root,icon));return root.id;

@@ -17,7 +17,7 @@ export function copyCanvas(source,name) {
   const ids=new Map();
   function copy(n) {
     if(!n)return null;
-    const next=n.axis?split(n.axis,n.ratio,copy(n.a),copy(n.b)):leaf(n.type);
+    const next=n.axis?split(n.axis,n.ratio,copy(n.a),copy(n.b)):leaf(n.type,n.hostId);
     next.folded=n.folded;
     if(n.params)next.params=structuredClone(n.params);
     ids.set(n.id,next.id);return next;

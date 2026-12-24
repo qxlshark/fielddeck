@@ -303,6 +303,7 @@ def main():
     parser.add_argument('--state',type=Path,default=default_state_dir())
     parser.add_argument('--plugins',default=os.environ.get('FIELDDECK_PLUGINS',DEFAULT_PLUGINS))
     parser.add_argument('--plugin-dir',action='append',default=[],type=Path)
+    parser.add_argument('--hosts',type=Path,default=Path(os.environ['FIELDDECK_HOSTS']) if os.environ.get('FIELDDECK_HOSTS') else None)
     parser.add_argument('--mode',default=os.environ.get('FIELDDECK_MODE',os.environ.get('ROBOT_CONSOLE_MODE','simulation')))
     parser.add_argument('--cert',type=Path)
     parser.add_argument('--key',type=Path)

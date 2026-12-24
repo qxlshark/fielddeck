@@ -19,9 +19,36 @@ const response=await fetch('/api/bootstrap',{cache:'no-store'});
 if(!response.ok){location.replace('/');throw Error('登录已失效');}
 const boot=await response.json();
 sessionStorage.removeItem('fielddeck.token');
-let ws,hello,retry=500,toastTimer,ending=false;
+let ws,hello,retry=500,toastTimer,ending=false,defaultHostId='local';
 let workspace,canvasModel,tree,floats=[],focused,zoomed,actions,palette,floatingCtrl;
-const panes=new Map(),latest=new Map();
+const panes=new Map(),latest=new Map(),hosts=new Map();
+function cloneHost(h){
+  return {...h,endpoints:(h.endpoints||[]).map(e=>({...e})),capabilities:[...(h.capabilities||[])],link:{...(h.link||{})}};
+}
+function updateHostButton(){
+  const btn=$('#host-btn');if(!btn)return;
+  btn.hidden=hosts.size<=1;
+  if(btn.hidden)return;
+  const cur=hosts.get(defaultHostId)||hosts.get('local');
+  btn.innerHTML=icon('host',14);btn.append(' '+(cur?.name||defaultHostId));
+  btn.title='默认目标主机：'+(cur?.name||defaultHostId)+'（点击切换）';
+  btn.classList.toggle('offline',!cur?.online);
+}
+function syncHosts(list){
+  const entries=Array.isArray(list)&&list.length
+    ?list
+    :[{id:'local',name:boot.hostname,site:'',transport:'local',online:true,generation:1,endpoints:[],capabilities:[],link:{path:'local',rttMs:0,loss:0,bandwidthMbps:null,state:'direct',updatedAt:null}}];
+  hosts.clear();
+  for(const item of entries){if(item?.id)hosts.set(item.id,cloneHost(item));}
+  if(!hosts.has('local')){
+    hosts.set('local',{id:'local',name:boot.hostname,site:'',transport:'local',online:true,generation:1,endpoints:[],capabilities:[],link:{path:'local',rttMs:0,loss:0,bandwidthMbps:null,state:'direct',updatedAt:null}});
+  }
+  if(defaultHostId!=='local'&&!hosts.has(defaultHostId))defaultHostId='local';
+  updateHostButton();
+}
+syncHosts(boot.hosts);
+const hostList=()=>Array.from(hosts.values(),cloneHost);
+const getHost=(id='local')=>{const h=hosts.get(id);return h?cloneHost(h):null;};
 const activeTab=()=>workspace.tabs.find(t=>t.id===workspace.activeTab);
 const isConnected=()=>!!hello&&ws?.readyState===WebSocket.OPEN;
 function send(msg){if(isConnected()){ws.send(JSON.stringify(msg));return true;}return false;}
@@ -58,10 +85,11 @@ function publish(key,data){
   latest.set(key,data);
   for(const {view} of panes.values())view?.sample(key,data);
 }
-function openPane(type,options){
+function openPane(type,options={}){
   const def=host.panes.get(type);
   if(!def)throw Error('窗口不可用');
-  return actions.openPane(type,{title:def.title,icon:def.icon,...options});
+  const hostId=options.hostId??defaultHostId;
+  return actions.openPane(type,{title:def.title,icon:def.icon,...options,hostId});
 }
 function paneType(id){
   if(panes.has(id))return panes.get(id).type;
@@ -70,8 +98,29 @@ function paneType(id){
     if(node)return node.type;
   }
 }
-const context=()=>({id:focused,type:paneType(focused),editing:editing(document.activeElement)});
+function activeHost(){
+  const n=findNode(focused);
+  if(n&&!n.axis)return n.hostId||'local';
+  return defaultHostId;
+}
+function setPaneHost(id,nextHostId){
+  const n=findNode(id);
+  if(!n||n.axis)return false;
+  const target=nextHostId||'local';
+  if(target!=='local'&&!hosts.has(target)){notify('目标主机不可用 · '+target);return false;}
+  const prev=n.hostId||'local';
+  if(prev===target)return true;
+  if(!guard([n]))return false;
+  dispose(id,true,n.type);
+  if(target==='local')delete n.hostId;
+  else n.hostId=target;
+  host.reset('host-changed');
+  render();
+  return true;
+}
+const context=()=>({id:focused,type:paneType(focused),hostId:activeHost(),editing:editing(document.activeElement)});
 const services={send,request:rpc.request,notify,editing,isConnected,visible,layout,paneType,context,
+  hosts:hostList,host:getHost,activeHost,setPaneHost,
   getSample:key=>latest.get(key),publish,url,status,openPane,
   palette:prefix=>palette.open(prefix),extension:id=>hello?.extensions?.[id]||{},
   dialog:(title,el)=>open(title,el)};
@@ -120,6 +169,32 @@ function pick(id){
   }
   if(!list.childElementCount)list.textContent='当前账号没有可用窗口';
 }
+function renderHostPicker(titleText,currentId,onSelect){
+  open(titleText,'<div class="picker"></div>');const list=$('.picker');
+  for(const h of hosts.values()){
+    const b=document.createElement('button');
+    if(h.id===currentId)b.className='active';
+    b.innerHTML=icon('host',19)+'<div><b></b><small></small></div>';
+    b.querySelector('b').textContent=h.name+(h.id===currentId?'（当前）':'');
+    const parts=[h.id,h.transport,h.online?'在线':'离线'];
+    if(h.site)parts.splice(1,0,h.site);
+    b.querySelector('small').textContent=parts.join(' · ');
+    b.onclick=()=>{dialog.close();onSelect(h);};
+    list.append(b);
+  }
+}
+function pickPaneHost(id=focused){
+  const target=findNode(id);
+  if(!target||target.axis){notify('请先展开窗口组并选中一个窗口');return;}
+  renderHostPicker('切换窗口所属主机',target.hostId||'local',h=>setPaneHost(id,h.id));
+}
+function pickDefaultHost(){
+  renderHostPicker('切换默认目标主机',defaultHostId,h=>{
+    defaultHostId=h.id;
+    updateHostButton();
+    notify('默认目标主机已切换为 '+h.name);
+  });
+}
 function theme(mode){
   document.documentElement.dataset.theme=mode;localStorage.setItem('fielddeck.theme',mode);
   $('#theme').innerHTML=icon(mode==='dark'?'sun':'moon',16);$('#theme').title=mode==='dark'?'切换至浅色':'切换至深色';
@@ -159,6 +234,8 @@ function registerCore(){
   add('tab.switch','切换标签页','library',()=>palette.open('tabs'));
   add('tab.new','新建标签页','plus',()=>actions.newTab());
   add('window.pick','更换窗口类型','library',()=>pick(focused));
+  add('pane.host','切换当前窗口所属主机…','host',()=>pickPaneHost(focused),null,{aliases:['switch host','host','主机']});
+  add('host.default','切换默认目标主机…','host',pickDefaultHost,null,{aliases:['default host','target host','默认主机']});
   add('workbench.settings','全局设置','settings',settings);
   add('workbench.keys','快捷键','keyboard',()=>shortcuts(),null,{aliases:['keybindings','shortcuts','热键']});
   add('workbench.theme','切换深浅色','sun',toggleTheme);
@@ -196,6 +273,7 @@ $('#host-name').textContent=boot.hostname;$('#host-name').title=boot.hostname;
 $('#host-meta').textContent='Fielddeck '+boot.version;
 $('#auth-btn').innerHTML=icon('key',14);$('#auth-btn').append(' '+boot.user.name);$('#auth-btn').title='账号与登录';
 $('#auth-btn').onclick=account;
+if($('#host-btn')){$('#host-btn').onclick=pickDefaultHost;updateHostButton();}
 for(const tool of host.tools){
   const b=document.createElement('button');b.id=tool.id;b.title=tool.title;
   b.className=tool.danger?'stop-action':'top-action';b.innerHTML=icon(tool.icon,14);b.append(' '+tool.title);
@@ -241,12 +319,14 @@ function focusPane(id,move=false){
   if(move)nodeElement(id)?.focus({preventScroll:true});
 }
 
-function addFloating(type='empty',{params,beforeOpen}={}){
+function addFloating(type='empty',{params,beforeOpen,hostId}={}){
   if(layout().length>=24){notify('此布局最多容纳 24 个窗口');return null;}
   const rect=nextFloatRect(floats,$('#floating-layer').getBoundingClientRect());
   const id='p'+crypto.randomUUID().slice(0,12);
   if(beforeOpen?.(id)===false)throw Error('连接尚未就绪，请重试。');
+  const targetHost=hostId??defaultHostId;
   const win={id,type,folded:false,pinned:false,z:normalizeZ(floats)+1,...rect};
+  if(targetHost&&targetHost!=='local')win.hostId=targetHost;
   if(params)win.params=structuredClone(params);
   floats.push(win);
   focused=win.id;
@@ -275,6 +355,7 @@ function detachToFloat(paneId,clientX,clientY,paneRect,grabRatioX,grabOffsetY){
   const win=clampFloatRect({
     id:node.id,type:node.type,folded:false,pinned:false,
     z:normalizeZ(floats)+1,x,y,w,h,
+    ...(node.hostId&&node.hostId!=='local'?{hostId:node.hostId}:{}),
     ...(node.params?{params:node.params}:{})
   },layerRect);
   tree=update(tree,paneId,()=>null);
@@ -300,6 +381,7 @@ function dockFloat(floatId,targetId,zone){
   const win=floats[idx];
   const makeLeaf=src=>{
     const n={id:src.id,type:src.type,folded:false};
+    if(src.hostId&&src.hostId!=='local')n.hostId=src.hostId;
     if(src.params)n.params=src.params;
     return n;
   };
@@ -318,6 +400,7 @@ function dockFloat(floatId,targetId,zone){
     const outgoing={
       id:target.id,type:target.type,folded:false,
       pinned:win.pinned,z:win.z,x:win.x,y:win.y,w:win.w,h:win.h,
+      ...(target.hostId&&target.hostId!=='local'?{hostId:target.hostId}:{}),
       ...(target.params?{params:target.params}:{})
     };
     tree=update(tree,targetId,()=>incoming);
@@ -367,10 +450,11 @@ function activate(c){
   popup.hidden=true;render();
 }
 function divide(axis,id=focused){
-  if(!reachable(tree,id)){addFloating('empty');return;}
+  const source=reachable(tree,id);
+  if(!source){addFloating('empty');return;}
   if(layout().length>=24){notify('此布局最多容纳 24 个窗口');return;}
   const r=nodeElement(id)?.getBoundingClientRect();
-  const next=leaf();if(axis==='auto')axis=(r?.width||1)>(r?.height||1)?'x':'y';
+  const next=leaf('empty',!source.axis&&source.hostId?source.hostId:defaultHostId);if(axis==='auto')axis=(r?.width||1)>(r?.height||1)?'x':'y';
   const before=axis==='up'||axis==='left';
   if(axis==='up'||axis==='down')axis='y';else if(axis==='left'||axis==='right')axis='x';
   zoomed=null;tree=update(tree,id,n=>before?split(axis,.5,next,n):split(axis,.5,n,next));focused=next.id;render();
@@ -425,10 +509,12 @@ function drawTree(){
 }
 function menu(id,button){
   focusPane(id);popup.replaceChildren();
-  const f=findFloat(id);
+  const f=findFloat(id),node=f||reachable(tree,id);
+  const showHost=hosts.size>1||(node?.hostId&&node.hostId!=='local');
+  const hostItem=showHost?[['pane.host','切换所属主机…']]:[];
   const items=f
-    ?[['window.pick'],['pane.pin',f.pinned?'取消固定置顶':'固定置顶（Pin）'],['close.pane','关闭窗口']]
-    :[['window.pick'],['pane.float','转为浮动窗口'],['split.right','向右拆分'],['split.down','向下拆分'],['pane.zoom',zoomed?'还原窗口':'放大窗口'],['close.pane','关闭窗口']];
+    ?[['window.pick'],...hostItem,['pane.pin',f.pinned?'取消固定置顶':'固定置顶（Pin）'],['close.pane','关闭窗口']]
+    :[['window.pick'],...hostItem,['pane.float','转为浮动窗口'],['split.right','向右拆分'],['split.down','向下拆分'],['pane.zoom',zoomed?'还原窗口':'放大窗口'],['close.pane','关闭窗口']];
   for(const [key,label] of items){
     const cmd=host.catalog.get(key),b=document.createElement('button');
     b.setAttribute('role','menuitem');b.innerHTML=icon(cmd.icon,15);
@@ -442,24 +528,29 @@ document.addEventListener('pointerdown',e=>{if(!popup.hidden&&!popup.contains(e.
 
 function paneDom(n,visible,isFloat=false){
   let rec=panes.get(n.id);
+  const paneHostId=n.hostId||'local';
+  const hostObj=hosts.get(paneHostId)||null;
   if(!rec){
     const el=document.createElement('section');el.className='pane';el.tabIndex=-1;el.dataset.pane=n.id;
-    el.innerHTML='<div class="pane-head"><span class="pane-type-icon"></span><span class="pane-title"></span><code class="pane-topic"></code><div class="pane-actions"><button class="pin" title="固定置顶" aria-label="固定置顶"></button><button class="fold"></button><button data-pane-menu title="窗口菜单" aria-label="窗口菜单"></button><button class="close-float" title="关闭窗口" aria-label="关闭窗口"></button></div></div><div class="pane-body"></div>';
+    el.innerHTML='<div class="pane-head"><span class="pane-type-icon"></span><span class="pane-title"></span><span class="pane-host" hidden></span><code class="pane-topic"></code><div class="pane-actions"><button class="pin" title="固定置顶" aria-label="固定置顶"></button><button class="fold"></button><button data-pane-menu title="窗口菜单" aria-label="窗口菜单"></button><button class="close-float" title="关闭窗口" aria-label="关闭窗口"></button></div></div><div class="pane-body"></div>';
     const pinBtn=el.querySelector('.pin');pinBtn.innerHTML=icon('pin',13);pinBtn.onclick=e=>{e.stopPropagation();togglePin(n.id);};
     const more=el.querySelector('[data-pane-menu]');more.innerHTML=icon('more',15);more.onclick=e=>{e.stopPropagation();menu(n.id,more);};
     el.querySelector('.fold').onclick=e=>{e.stopPropagation();fold(n.id);};
     const closeBtn=el.querySelector('.close-float');closeBtn.innerHTML=icon('close',13);closeBtn.onclick=e=>{e.stopPropagation();closePane(n.id);};
     el.onpointerdown=()=>focusPane(n.id);el.onfocusin=()=>focusPane(n.id);
     el.querySelector('.pane-head').ondblclick=e=>{if(!e.target.closest('button'))fold(n.id);};
-    rec={el,body:el.querySelector('.pane-body'),type:n.type,view:null};panes.set(n.id,rec);
+    rec={el,body:el.querySelector('.pane-body'),type:n.type,hostId:paneHostId,view:null};panes.set(n.id,rec);
   }
   const {el,body}=rec;
+  if(rec.hostId!==paneHostId&&rec.view){rec.view.destroy?.();rec.view=null;body.replaceChildren();}
   rec.type=n.type;
+  rec.hostId=paneHostId;
   el.classList.toggle('floating-pane',isFloat);
   el.classList.toggle('pinned',isFloat&&!!n.pinned);
   el.classList.toggle('folded',!!n.folded);
   el.classList.toggle('focused',focused===n.id);
   el.dataset.type=n.type;
+  el.dataset.host=paneHostId;
 
   const pinBtn=el.querySelector('.pin');
   pinBtn.classList.toggle('active',isFloat&&!!n.pinned);
@@ -480,25 +571,45 @@ function paneDom(n,visible,isFloat=false){
 
   el.querySelector('.pane-type-icon').innerHTML=icon(typeInfo(n.type)[1],16);
   el.querySelector('.pane-title').textContent=title(n);
+  const hostBadge=el.querySelector('.pane-host');
+  const showHost=paneHostId!=='local'||hosts.size>1;
+  hostBadge.hidden=!showHost;
+  if(showHost){
+    hostBadge.textContent='@'+(hostObj?.name||paneHostId);
+    const offline=!hostObj||!hostObj.online;
+    hostBadge.classList.toggle('remote',paneHostId!=='local');
+    hostBadge.classList.toggle('offline',offline);
+    hostBadge.title=hostObj
+      ?(hostObj.name+' ('+hostObj.id+(hostObj.site?' · '+hostObj.site:'')+') · '+(hostObj.online?'在线':'离线')+' · '+hostObj.transport)
+      :('主机未配置或无访问权限 · '+paneHostId);
+  }
   const def=host.panes.get(n.type);
   const extension=()=>services.extension(def?.plugin);
   const topic=rec.view?.topic?.()||(typeof def?.topic==='function'?def.topic(extension()):def?.topic)||typeInfo(n.type)[2];
   function setTopic(t){el.querySelector('.pane-topic').textContent=t;el.querySelector('.pane-head').title=t;}
-  setTopic(topic);el.setAttribute('aria-label',title(n));
+  setTopic(topic);el.setAttribute('aria-label',title(n)+(showHost?' @'+(hostObj?.name||paneHostId):''));
   const fb=el.querySelector('.fold');fb.title=n.folded?'展开窗口':'折叠窗口';fb.setAttribute('aria-label',fb.title);fb.innerHTML=icon(n.folded?'plus':'minus',13);
   if(!visible||n.folded){if(rec.view){rec.view.destroy?.();rec.view=null;body.replaceChildren();}body.hidden=true;}
   else if(!rec.view){
     body.hidden=false;body.replaceChildren();
-    const ctx={...services,can:host.can,id:n.id,type:n.type,params:n.params||{},extension,
-      setParams:params=>{n.params=structuredClone(params);persist();},
-      status:t=>{el.querySelector('.pane-head').title=t||topic;},setTopic};
     if(!def){
       body.innerHTML='<div class="empty-pane">'+icon('empty',24)+'<span></span><button>选择窗口类型</button></div>';
       body.querySelector('span').textContent=n.type==='empty'?'':'插件未启用或权限不足 · '+n.type;
       body.querySelector('button').onclick=()=>pick(n.id);
+    }else if(paneHostId!=='local'&&!hostObj){
+      body.innerHTML='<div class="empty-pane">'+icon('host',24)+'<span></span><div class="empty-pane-actions"><button data-switch-host>切换主机</button><button data-close-pane>关闭窗口</button></div></div>';
+      body.querySelector('span').textContent='主机未配置或无访问权限 · '+paneHostId;
+      body.querySelector('[data-switch-host]').onclick=()=>pickPaneHost(n.id);
+      body.querySelector('[data-close-pane]').onclick=()=>closePane(n.id);
     }else if(!isConnected()){
       body.innerHTML='<div class="empty-pane">正在连接设备…</div>';
     }else{
+      const scopedRequest=(op,fields={})=>services.request(op,paneHostId==='local'?fields:{hostId:paneHostId,hostGeneration:hosts.get(paneHostId)?.generation,...fields});
+      const scopedSend=msg=>services.send(paneHostId==='local'?msg:{hostId:paneHostId,hostGeneration:hosts.get(paneHostId)?.generation,...msg});
+      const ctx={...services,can:host.can,id:n.id,type:n.type,hostId:paneHostId,host:()=>getHost(paneHostId),
+        request:scopedRequest,send:scopedSend,params:n.params||{},extension,
+        setParams:params=>{n.params=structuredClone(params);persist();},
+        status:t=>{el.querySelector('.pane-head').title=t||topic;},setTopic};
       try{rec.view=mountPlugin(def,body,ctx);}
       catch(err){body.textContent='此窗口加载失败 · '+err.message;console.error(err);}
     }
@@ -633,12 +744,15 @@ function connect(){
       if(msg.version!==boot.version||msg.user.name!==boot.user.name||JSON.stringify(msg.plugins)!==JSON.stringify(boot.plugins)){
         ending=true;location.reload();return;
       }
+      if(Array.isArray(msg.hosts))syncHosts(msg.hosts);
       hello=msg;retry=500;updateConnection();
       host.emit('connect',msg.extensions);render();return;
     }
     if(rpc.receive(msg))return;
     if(msg.op==='error')notify(msg.message);
-    host.emit('message',msg);for(const p of panes.values())p.view?.message?.(msg);
+    host.emit('message',msg);
+    const msgHost=typeof msg.hostId==='string'?msg.hostId:'local';
+    for(const p of panes.values())if((p.hostId||'local')===msgHost)p.view?.message?.(msg);
   };
   ws.onclose=async e=>{
     hello=null;latest.clear();rpc.disconnect();host.reset('disconnect');host.emit('disconnect');
