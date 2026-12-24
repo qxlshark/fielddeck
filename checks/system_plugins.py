@@ -55,6 +55,14 @@ class Metrics(TestCase):
             proc.cmdline.return_value = ['runner', 'demo']
             self.assertEqual(process_detail(37, 4.5)['command'], 'runner demo')
 
+    def test_probe_hooks(self):
+        with patch.object(metrics, '_gpu_probes', []), patch.object(metrics, '_host_probes', []):
+            metrics.register_host_probe(lambda: {'board': 'demo-board'})
+            metrics.register_gpu_probe(lambda: {'name': 'Demo GPU', 'percent': 42, 'mhz': 900})
+            self.assertEqual(metrics.host_info()['board'], 'demo-board')
+            self.assertNotIn('l4t', metrics.host_info())
+            self.assertEqual(metrics.gpu_info(), {'name': 'Demo GPU', 'percent': 42, 'mhz': 900})
+
 
 class Units(TestCase):
     def test_units_allowlist_and_gateway(self):

@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def deployed(path):
     parts = Path(path).parts
     return ((parts[0] in ('server','web','scripts','checks','docs') or
-             path in ('README.md','VERSION','requirements.txt','.fdeck/tasks.json'))
+             path in ('README.md','VERSION','requirements.txt','pyproject.toml','.fdeck/tasks.json'))
             and 'node_modules' not in parts and '__pycache__' not in parts
             and not path.endswith(('.key','.pem','.crt','.log','.pyc','.env','.sqlite3')))
 

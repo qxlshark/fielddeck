@@ -45,7 +45,7 @@ install -d -m 700 ~/.config/fielddeck ~/fielddeck-runtime
 bash scripts/serve.sh accounts init
 ```
 
-3. 优先使用访问地址与证书匹配的受信 TLS 证书。若在独立局域网手动使用自签证书，请根据实际主机替换示例地址。已有证书和私钥时不要覆盖。
+3. 优先使用访问地址与证书匹配的受信 TLS 证书，详细方案（`mkcert`、Tailscale HTTPS、反向代理与 `wss://` 排查）见 [TLS 与自签证书指南](../docs/tls-guide.md)。若在独立局域网手动使用自签证书，请根据实际主机替换示例地址。已有证书和私钥时不要覆盖。
 
 ```bash
 cd ~/.config/fielddeck

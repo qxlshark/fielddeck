@@ -38,6 +38,24 @@ def clean(value):
     return str(value or '').encode('utf8', 'replace').decode().replace('\0', '')[:192]
 
 
+_gpu_probes = []
+_host_probes = []
+
+
+def register_gpu_probe(fn):
+    """Register a hardware-specific GPU probe returning a dict or None."""
+    if fn not in _gpu_probes:
+        _gpu_probes.append(fn)
+    return fn
+
+
+def register_host_probe(fn):
+    """Register a hardware-specific host probe returning extra fields or None."""
+    if fn not in _host_probes:
+        _host_probes.append(fn)
+    return fn
+
+
 def host_info():
     model = (read_text('/proc/device-tree/model') or read_text('/sys/class/dmi/id/product_name')
              or read_text('/sys/class/dmi/id/board_name'))
@@ -47,37 +65,49 @@ def host_info():
     cpu_name = cpu[1].strip() if cpu else compatible.replace('arm,', 'Arm ')
     system = platform.system()
     os_release = optional(platform.freedesktop_os_release) if system == 'Linux' else None
-    l4t = re.match(r'# R(\d+).*?REVISION:\s*([\d.]+)', read_text('/etc/nv_tegra_release'))
     disk = Path.cwd().anchor
     volume = next((p for p in optional(psutil.disk_partitions) or [] if p.mountpoint == disk), None)
-    return dict(name=clean(socket.gethostname()), model=clean(model), arch=platform.machine(),
+    info = dict(name=clean(socket.gethostname()), model=clean(model), arch=platform.machine(),
                 processor=clean(cpu_name or platform.processor() or platform.machine()),
                 physical=optional(psutil.cpu_count, logical=False), logical=psutil.cpu_count(),
                 os=(os_release or {}).get('PRETTY_NAME') or system + ' ' + platform.release(),
-                kernel=platform.release(), l4t='.'.join(l4t.groups()) if l4t else None,
+                kernel=platform.release(),
                 volume=clean(volume.device if volume else disk), fs=clean(volume.fstype if volume else ''))
+    for probe in _host_probes:
+        extra = optional(probe)
+        if isinstance(extra, dict):
+            info.update(extra)
+    return info
 
 
 def gpu_info():
-    """Jetson nvgpu exports load in permille. DRM exports percent, when supported."""
+    """Query registered GPU probes, then generic DRM and devfreq sysfs interfaces."""
     gpu = dict(name=None, percent=None, mhz=None)
-    for path in [Path('/sys/devices/platform/17000000.gpu/load'),
-                 Path('/sys/devices/gpu.0/load'), *Path('/sys/devices/platform').glob('*gpu*/load'),
-                 *Path('/sys/class/devfreq').glob('*gpu*/device/load')]:
-        value = number(path, 10)
-        if value is not None and 0 <= value <= 100:
-            gpu.update(name='NVIDIA GPU', percent=value)
-            break
-    for path in Path('/sys/class/devfreq').glob('*gpu*/cur_freq'):
-        freq = number(path, 1_000_000)
-        if freq is not None and freq > 0:
-            gpu['mhz'] = round(freq)
-            break
+    for probe in _gpu_probes:
+        result = optional(probe)
+        if isinstance(result, dict):
+            for key in ('name', 'percent', 'mhz'):
+                if gpu[key] is None and result.get(key) is not None:
+                    gpu[key] = result[key]
+            if gpu['percent'] is not None and gpu['mhz'] is not None:
+                return gpu
     if gpu['percent'] is None:
-        for path in Path('/sys/class/drm').glob('card*/device/gpu_busy_percent'):
+        for path in sorted(Path('/sys/class/drm').glob('card*/device/gpu_busy_percent')):
             value = number(path)
             if value is not None and 0 <= value <= 100:
-                gpu.update(name=path.parents[1].name, percent=value)
+                gpu.update(name=gpu['name'] or clean(path.parents[1].name), percent=value)
+                break
+    if gpu['percent'] is None:
+        for path in sorted(Path('/sys/class/devfreq').glob('*gpu*/device/load')):
+            value = number(path, 10)
+            if value is not None and 0 <= value <= 100:
+                gpu.update(name=gpu['name'] or clean(path.parents[1].name), percent=value)
+                break
+    if gpu['mhz'] is None:
+        for path in sorted(Path('/sys/class/devfreq').glob('*gpu*/cur_freq')):
+            freq = number(path, 1_000_000)
+            if freq is not None and freq > 0:
+                gpu['mhz'] = round(freq)
                 break
     return gpu
 

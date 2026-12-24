@@ -1,6 +1,6 @@
-# Fielddeck 0.1.1 · 设备工作台
+# Fielddeck 0.2.0 · 设备工作台
 
-从局域网浏览器打开 `https://<host>:8765/`（示例 `https://device.local:8765/`）。在同一页组合主机监控、服务、项目文件、终端与机器人视图。0.1.1 为单机测试版。参考[部署说明](scripts/DEPLOY.md)、[插件接口与最小示例](docs/plugins.md)、[版本路线](docs/roadmap.md)和[多主机组网规划](docs/networking.md)。
+从局域网浏览器打开 `https://<host>:8765/`（示例 `https://device.local:8765/`）。在同一页组合主机监控、服务、项目文件、终端与机器人视图。0.2.0 为单机测试版，支持浮动窗口与分栏互转、零 Django 标准库身份认证（`sqlite3` + `scrypt`）、统一 `fielddeck` 命名与 `pyproject.toml` / `fielddeck` CLI。参考[部署说明](scripts/DEPLOY.md)、[TLS 与自签证书指南](docs/tls-guide.md)、[插件接口与最小示例](docs/plugins.md)、[版本路线](docs/roadmap.md)和[多主机组网规划](docs/networking.md)。
 
 ## 首次登录
 
@@ -37,13 +37,26 @@ ssh <host> "cat ~/.config/fielddeck/identity/initial-password"
 
 **文件编辑**支持已有、可安全替换的 UTF-8 普通文件，最多 256 KiB。较大的文本可查看开头部分。符号链接、硬链接、敏感文件名等受限。保存前检查文件版本，变化时保留草稿供用户处理。写入使用同目录临时文件和原子替换。草稿存于内存，折叠、切画布或临时断线后仍可恢复，刷新、退出及会话失效后不能依靠它恢复内容。项目有专门的 Git 工具需求时将另设插件。
 
+## 安装与 CLI
+
+可通过 `pyproject.toml` 在开发环境中以可编辑方式安装，获得 `fielddeck` 命令：
+
+```bash
+python3 -m pip install -e .
+fielddeck version
+fielddeck gateway --host 127.0.0.1 --port 8765
+fielddeck accounts list
+```
+
+也支持直接运行 `python3 -m server.cli <command>` 或现有 `bash scripts/serve.sh <gateway|accounts|sim>`。身份认证仅依赖 Python 标准库 `sqlite3` 与 `hashlib.scrypt`（无需 Django），运行时仅需 `aiohttp` 与 `psutil`。
+
 ## 画布与分窗
 
 顶栏显示工作站标签页。点标签旁的 **+** 打开空白标签页。每个标签页有自己的画布列表、窗口树、焦点和布局名称。切换标签页时，后台 Bash 会继续运行，返回时可看到期间产生的输出。终端在页面关闭、账号退出或网关断链后释放。
 
 悬停左边缘展开侧栏，点画布旁的铅笔改名，点列表末尾的 **+ 新建** 创建画布。新画布可从空窗口或内置预设开始。编辑会保存在此浏览器。同名画布可以存在于不同标签页。关闭整个标签页时，会一并关闭其中的画布和终端。
 
-点击窗格标题栏的减号折叠窗口，或在窗口菜单里放大显示。点 **添加窗口** 或使用拆分热键会得到一个空窗口，可以从窗口库选择内容。拖动分隔线可调整大小。左侧 **窗口树** 可对根窗口或任意窗口组进行拆分、整组折叠与还原。
+支持将窗口拖出为**浮动窗口**、置顶层叠以及按住 **Shift** 拖回分栏或交换位置。点击窗格标题栏的减号折叠窗口，或在窗口菜单里放大显示。点 **添加窗口** 或使用拆分热键会得到一个空窗口，可以从窗口库选择内容。拖动分隔线可调整大小。左侧 **窗口树** 可对根窗口或任意窗口组进行拆分、整组折叠与还原。
 
 | 操作 | 桌面快捷键 |
 | --- | --- |
