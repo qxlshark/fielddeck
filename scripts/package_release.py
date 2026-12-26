@@ -63,7 +63,7 @@ def main():
     parser.add_argument('--previous',help='Git revision previously deployed')
     args=parser.parse_args()
     files=dict(sources(args.revision))
-    mtime=int(git('show','-s','--format=%ct',args.revision)) if args.revision else int(time.time())
+    mtime=int(git('log','-1','--format=%ct',args.revision)) if args.revision else int(time.time())
     before=hashes(sources(args.previous)) if args.previous else {}
     version=files['VERSION'].decode().strip()
     manifest=dict(version=version,revision=git('rev-parse',args.revision).decode().strip() if args.revision else None,

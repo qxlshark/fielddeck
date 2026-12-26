@@ -113,18 +113,26 @@ def gpu_info():
 
 
 def temperatures():
-    readings = []
+    readings, seen = [], set()
     for zone in sorted(Path('/sys/class/thermal').glob('thermal_zone*')):
         celsius = number(zone / 'temp', 1000)
         if celsius is None or not 0 < celsius < 150:
             continue
-        label = (read_text(zone / 'type') or zone.name).removesuffix('-thermal')
-        readings.append(dict(name=clean(label), celsius=round(celsius, 1)))
-    if not readings and hasattr(psutil, 'sensors_temperatures'):
+        label = clean((read_text(zone / 'type') or zone.name).removesuffix('-thermal'))
+        val = round(celsius, 1)
+        if (label, val) not in seen:
+            seen.add((label, val))
+            readings.append(dict(name=label, celsius=val))
+    if hasattr(psutil, 'sensors_temperatures'):
         for source, rows in (optional(psutil.sensors_temperatures) or {}).items():
             for row in rows:
                 if row.current is not None and 0 < row.current < 150:
-                    readings.append(dict(name=clean(row.label or source), celsius=round(row.current, 1)))
+                    base = f'{source}:{row.label}' if row.label and row.label.lower() != source.lower() else (row.label or source)
+                    label = clean(base)
+                    val = round(row.current, 1)
+                    if (label, val) not in seen and (clean(source), val) not in seen:
+                        seen.add((label, val))
+                        readings.append(dict(name=label, celsius=val))
     return readings[:24]
 
 

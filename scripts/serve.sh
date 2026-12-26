@@ -28,6 +28,13 @@ fi
 if [[ -v FIELDDECK_PLUGINS ]]; then
     export FIELDDECK_PLUGINS
 fi
+if [[ ! -v FIELDDECK_PLUGIN_DIRS && -f $config_dir/plugin-dirs ]]; then
+    FIELDDECK_PLUGIN_DIRS=$(paste -sd: <(grep -v '^[[:space:]]*\(#\|$\)' "$config_dir/plugin-dirs" || true))
+fi
+if [[ -v FIELDDECK_PLUGIN_DIRS && -n $FIELDDECK_PLUGIN_DIRS ]]; then
+    export FIELDDECK_PLUGIN_DIRS
+fi
+export FIELDDECK_CONFIG_DIR="$config_dir"
 if [[ ! -v FIELDDECK_MANAGED_UNITS && -f $config_dir/managed-units ]]; then
     export FIELDDECK_MANAGED_UNITS=$(<"$config_dir/managed-units")
 fi
