@@ -1,11 +1,11 @@
 .sys-pane {
-  --cpu:#80b6e3;--memory:var(--green);--gpu:var(--accent);--swap:#b4a0d8;
+  --cpu:#80b6e3;--memory:var(--green);--gpu:var(--accent);--swap:#b4a0d8;--htop-warn:#e6b450;
   --pad:clamp(9px,1.1vw,18px);
   display:flex;flex:1;flex-direction:column;min-width:0;min-height:0;
   color:var(--text);font-size:12px;font-variant-numeric:tabular-nums;
   container:sys / size;
 }
-:root[data-theme=light] .sys-pane {--cpu:#286da0;--swap:#7558a0}
+:root[data-theme=light] .sys-pane {--cpu:#286da0;--swap:#7558a0;--htop-warn:#b87409}
 .sys-pane :is(button,input,select),.sys-sensors button {
   min-width:0;min-height:26px;border:1px solid var(--line);border-radius:3px;
   background:var(--top);color:var(--text);padding:3px 8px;font-size:12px;
@@ -99,6 +99,7 @@
 .sys-scroll {flex:1;overflow:auto;min-height:0;overscroll-behavior:contain;outline-offset:-1px}
 .sys-grid-rows {position:relative}
 .sys-row {position:absolute;left:0;right:0}
+.sys-row.sys-clickable {cursor:pointer}
 .sys-row:hover,.sys-row:focus-within {background:var(--raised)}
 .sys-row button {font:inherit;color:var(--title)}
 .sys-row button:hover {text-decoration:underline;background:none;color:var(--accent)}
@@ -193,4 +194,78 @@
 }
 @container sys (max-height:90px) {
   .sys-net-chart,.sys-capacity {display:none}
+}
+
+/* Compact htop-style real-time monitor */
+.sys-htop {--pad:clamp(7px,.9vw,12px);font-size:11.5px}
+.htop-head {
+  flex:none;display:flex;flex-direction:column;gap:5px;
+  padding:6px var(--pad);border-bottom:1px solid var(--line2);background:var(--side);
+}
+.htop-cores {
+  display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));
+  gap:3px 10px;max-height:74px;overflow:auto;scrollbar-width:thin;
+}
+.htop-core {
+  display:grid;grid-template-columns:16px minmax(20px,1fr) 28px;
+  align-items:center;gap:4px;font:10.5px/1.25 var(--mono);color:var(--muted);
+}
+.htop-core-idx {text-align:right;color:var(--faint)}
+.htop-core-pct {font-weight:500;text-align:right;color:var(--text)}
+.htop-core-pct[data-level=warn] {color:var(--htop-warn)}
+.htop-core-pct[data-level=hot] {color:var(--red)}
+.htop-bar {
+  display:block;min-width:12px;height:5px;border-radius:1px;
+  background:var(--raised);overflow:hidden;
+}
+.htop-fill {display:block;height:100%;transition:width .18s ease}
+.htop-fill-core {background:var(--green)}
+.htop-fill-mem {background:var(--memory)}
+.htop-fill-swp {background:var(--swap)}
+.htop-fill-gpu {background:var(--gpu)}
+.htop-fill[data-level=warn] {background:var(--htop-warn)}
+.htop-fill[data-level=hot] {background:var(--red)}
+.htop-meters {display:flex;flex-direction:column;gap:3px}
+.htop-meter {
+  display:grid;grid-template-columns:30px minmax(28px,1fr) auto;
+  align-items:center;gap:7px;font:11px/1.25 var(--mono);
+}
+.htop-meter-label {font-weight:600;color:var(--muted)}
+.htop-label-mem {color:var(--memory)}
+.htop-label-swp {color:var(--swap)}
+.htop-label-gpu {color:var(--gpu)}
+.htop-meter-val {color:var(--title);white-space:nowrap;text-align:right}
+.htop-summary {
+  display:flex;flex-wrap:wrap;align-items:center;gap:3px 12px;
+  font:10.5px/1.3 var(--mono);color:var(--muted);
+}
+.htop-stat {display:inline-flex;align-items:baseline;gap:4px;white-space:nowrap;min-width:0}
+.htop-stat-k {color:var(--faint)}
+.htop-stat-v {font-weight:500;color:var(--text)}
+.htop-temps {overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.htop-temps .htop-stat-v {color:var(--accent)}
+.htop-toolbar {padding:5px var(--pad);gap:7px}
+.htop-toolbar :is(input,button) {min-height:23px;padding:2px 7px;font-size:11px}
+.htop-processes {--cols:58px minmax(0,1fr) 60px 48px 68px 82px}
+.htop-processes .sys-col-name {text-align:left;color:var(--title)}
+.htop-processes .sys-col-pid {text-align:left;color:var(--muted)}
+.htop-processes .sys-row button {color:var(--accent)}
+@container sys (max-width:670px) {
+  .htop-processes {--cols:56px minmax(0,1fr) 56px 64px 78px}
+}
+@container sys (max-width:510px) {
+  .htop-processes {--cols:52px minmax(0,1fr) 58px 74px}
+  .htop-cores {grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:2px 8px}
+  .htop-head {padding:5px var(--pad);gap:4px}
+}
+@container sys (max-width:305px) {
+  .htop-processes {--cols:minmax(0,1fr) 56px 72px}
+}
+@container sys (max-height:300px) {
+  .htop-cores {max-height:48px}
+  .htop-head {padding:4px var(--pad);gap:3px}
+  .htop-toolbar {padding:3px var(--pad)}
+}
+@container sys (max-height:190px) {
+  .htop-cores,.htop-summary {display:none}
 }

@@ -11,9 +11,9 @@ Fielddeck 是可以在浏览器中分窗的设备工作台。**一切窗口皆�
 | 阶段 | 0.3.0 测试版已交付 | 后续验收 |
 | --- | --- | --- |
 | 一　单机身份 | 零依赖 Python 标准库 `sqlite3` + `hashlib.scrypt` 登录（无需 Django，自动迁移旧库）、首次改密、12 小时或 7 天会话、三种角色、HTTP 和 WebSocket 鉴权、登出与撤销。账号通过主机命令行或 `fielddeck accounts` 管理。 | 长时间登录与撤权并发、故障恢复、证书更新和访问记录。 |
-| 二　内核与插件 | [插件 API 2](plugins.md)（完全兼容 API 1）：`plugin.json` 清单与拓扑依赖、`externalRequirements` 只读检测、`FIELDDECK_PLUGIN_DIRS` 外部插件目录、跨插件主题总线与 `FDP1` 二进制路由、三段式输入管线（Source → Mapper → Target + 主机租约）、浮动窗口与置顶/拖拽分栏互转、`fielddeck` CLI 入口。 | 持续测试插件组合、失败清理、布局升级、无障碍与键盘操作。 |
-| 三　主机观测 | 本机与跨主机（SSH `/proc` 采样器 + 远端工作进程）设备概述、逐核和内存、磁盘、负载与进程排序筛选、网络吞吐和连接、通用 DRM/devfreq GPU 与温度采集。 | 独立 `jetson` 硬件插件（L4T/jtop/EMC/功耗）、更多传感器组合、长时间资源占用与多客户端压力。连接表不解析应用层请求内容。 |
-| 四　日常运维 | systemd 用户与系统服务清单、白名单操作、实时 journal、CodeMirror 6 编辑现有 UTF-8 文件、冲突检查、草稿保护、目录/重命名/删除管理与流式 HTTP/SFTP 上传下载；补充 [TLS 与自签证书指南](tls-guide.md)。 | 独立测试机上验证授权的系统级操作、权限拒绝、日志轮转与大流量、异常中断后的文件一致性。 |
+| 二　内核与插件 | [插件 API 2](plugins.md)（完全兼容 API 1）：`plugin.json` 清单与拓扑依赖、`externalRequirements` 只读检测、`FIELDDECK_PLUGIN_DIRS` 外部插件目录、跨插件主题总线与 `FDP1` 二进制路由、三段式输入管线（Source → Mapper → Target + 主机租约）、浮动窗口与置顶/拖拽分栏互转、`presets.json` 声明式画布预设、`fielddeck` CLI 入口。 | 持续测试插件组合、失败清理、布局升级、无障碍与键盘操作。 |
+| 三　主机观测 | 本机与跨主机（SSH `/proc` 采样器 + 远端工作进程）设备概述、逐核和内存、磁盘、负载与进程排序筛选、紧凑 `htop` 实时监控视图、网络吞吐和连接、通用 DRM/devfreq GPU 与温度采集。 | 独立 `jetson` 硬件插件（L4T/jtop/EMC/功耗）、更多传感器组合、长时间资源占用与多客户端压力。连接表不解析应用层请求内容。 |
+| 四　日常运维 | systemd 用户与系统服务清单、白名单操作、实时 journal、CodeMirror 6 编辑现有 UTF-8 文件、冲突检查、草稿保护、安全栅格图片在线预览与二进制/大文件下载卡片、目录/重命名/删除管理与流式 HTTP/SFTP 上传下载；补充 [TLS 与自签证书指南](tls-guide.md)。 | 独立测试机上验证授权的系统级操作、权限拒绝、日志轮转与大流量、异常中断后的文件一致性。 |
 | 五　Agent | 本轮不接入。 | 优先独立插件嵌入原生页面。权限、焦点及窗口联动协议单独评估。 |
 | 六　多机与分发 | [组网设计](networking.md)、`hosts.json` 预登记目录与角色/能力边界、**Layer 1 零安装 OpenSSH/SFTP 传输层**、**Layer 2 按需无头 `fielddeck remote-server`**（stdin 令牌、SSH 隧道、FDP1 透明转发、`missingRequirements` 报告与 stdin EOF 看门狗）、**多链路端点选择器（`api.linkSelector` + `hosts.reportLink`）**。 | 双站点真实网络延迟/切换基准验收、可信插件包签名校验与跨站点目录同步。 |
 

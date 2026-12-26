@@ -45,10 +45,20 @@ _ERROR_HTTP_STATUS = {
 }
 
 
-def _content_disposition(filename: str) -> str:
+_INLINE_IMAGE_TYPES = {
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.gif': 'image/gif',
+    '.webp': 'image/webp',
+}
+
+
+def _content_disposition(filename: str, *, inline: bool = False) -> str:
     ascii_name = re.sub(r'[^A-Za-z0-9._-]', '_', filename)[:128] or 'download'
     encoded = quote(filename, safe='')
-    return f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{encoded}'
+    kind = 'inline' if inline else 'attachment'
+    return f'{kind}; filename="{ascii_name}"; filename*=UTF-8\'\'{encoded}'
 
 
 def _max_upload_bytes() -> int:
@@ -288,11 +298,13 @@ class Gateway:
                     return error(f'主机 {host.name} 的传输适配器不支持文件下载', 503)
                 filename, size, stream = await dl_fn(host, rel_path)
 
+            want_inline = request.query.get('inline') == '1'
+            inline_mime = _INLINE_IMAGE_TYPES.get(Path(filename).suffix.lower()) if want_inline else None
             response = web.StreamResponse(
                 status=200,
                 headers={
-                    'Content-Type': 'application/octet-stream',
-                    'Content-Disposition': _content_disposition(filename),
+                    'Content-Type': inline_mime or 'application/octet-stream',
+                    'Content-Disposition': _content_disposition(filename, inline=bool(inline_mime)),
                     'Content-Length': str(size),
                     'X-Content-Type-Options': 'nosniff',
                 },
@@ -453,6 +465,7 @@ def main():
     parser.add_argument('--plugins',default=os.environ.get('FIELDDECK_PLUGINS',DEFAULT_PLUGINS))
     parser.add_argument('--plugin-dir',action='append',default=[],type=Path)
     parser.add_argument('--hosts',type=Path,default=Path(os.environ['FIELDDECK_HOSTS']) if os.environ.get('FIELDDECK_HOSTS') else None)
+    parser.add_argument('--presets',type=Path,default=Path(os.environ['FIELDDECK_PRESETS']) if os.environ.get('FIELDDECK_PRESETS') else None)
     parser.add_argument('--mode',default=os.environ.get('FIELDDECK_MODE',os.environ.get('ROBOT_CONSOLE_MODE','simulation')))
     parser.add_argument('--cert',type=Path)
     parser.add_argument('--key',type=Path)

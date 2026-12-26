@@ -1,4 +1,4 @@
-import {leaf,split,presets,leaves,visibleNodes,valid,validFloat,loadLayout} from './model.js';
+import {leaf,split,presets,leaves,visibleNodes,valid,validFloat,loadLayout,unpackPreset} from './model.js';
 
 const storageKey='fielddeck.workspace.v2';
 const id=prefix=>prefix+crypto.randomUUID();
@@ -67,10 +67,13 @@ function discover(state) {
   for(const [key,[title,icon,build]] of Object.entries(presets)){
     if(seen.has(key))continue;
     seen.add(key);
-    if(names.has(title.normalize('NFKC').toLowerCase()))continue;
-    const tree=build();
-    if(!state.knownPresets&&leaves(tree).every(n=>oldTypes.has(n.type)))continue;
-    state.tabs[0].canvases.push(makeCanvas(title,tree,icon));
+    const normalizedName=title.normalize('NFKC').toLowerCase();
+    if(names.has(normalizedName))continue;
+    const {tree,floats}=unpackPreset(build());
+    const builtLeaves=[...(tree?leaves(tree):[]),...floats];
+    if(!state.knownPresets&&!build?.fromConfig&&builtLeaves.length&&builtLeaves.every(n=>oldTypes.has(n.type)))continue;
+    names.add(normalizedName);
+    state.tabs[0].canvases.push(makeCanvas(title,tree,icon,floats));
   }
   state.knownPresets=[...seen];
   return state;
@@ -80,7 +83,10 @@ export function loadWorkspace() {
   try {state=JSON.parse(localStorage.getItem(storageKey));}catch{}
   if(restored(state))return upgrade(discover(state));
   const keys=Object.keys(presets);
-  const canvases=keys.map(key=>makeCanvas(presets[key][0],loadLayout(key),presets[key][1]));
+  const canvases=keys.map(key=>{
+    const {tree,floats}=unpackPreset(loadLayout(key));
+    return makeCanvas(presets[key][0],tree,presets[key][1],floats);
+  });
   if(!canvases.length)canvases.push(makeCanvas('工作区'));
   const tab=makeTab(canvases);
   const previous=keys.indexOf(localStorage.getItem('fielddeck.profile'));

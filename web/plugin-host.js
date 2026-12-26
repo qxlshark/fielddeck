@@ -1,13 +1,56 @@
-import {types,presets,leaf,split,valid} from './model.js';
+import {types,presets,leaf,split,valid,validFloat,validHostId} from './model.js';
 import {commands} from './commands.js';
 import {icon} from './icons.js';
 import {inputRouter} from './input-router.js';
 import {createLinkSelector} from './link-selector.js';
 
 const name=/^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$/;
+const presetKey=/^[a-z][a-z0-9_-]{0,47}$/;
 const topicName=/^[a-z][a-z0-9_.:/-]{1,95}$/;
 const topicWildcard=/^[a-z][a-z0-9_.:/-]{0,93}\.\*$/;
 const decoder=new TextDecoder('utf-8',{fatal:true});
+function materializeTree(node){
+  if(node.axis){
+    const s=split(node.axis,node.ratio,materializeTree(node.a),materializeTree(node.b));
+    if(node.folded)s.folded=true;
+    return s;
+  }
+  const l=leaf(node.type,node.hostId);
+  if(node.folded)l.folded=true;
+  if(node.params!==undefined)l.params=structuredClone(node.params);
+  return l;
+}
+function materializeFloats(list){
+  if(!Array.isArray(list)||!list.length)return [];
+  return list.map((f,idx)=>{
+    const win={
+      id:'p'+crypto.randomUUID().slice(0,12),
+      type:f.type,
+      x:f.x,y:f.y,w:f.w,h:f.h,
+      pinned:!!f.pinned,
+      folded:!!f.folded,
+      z:idx+1
+    };
+    if(f.hostId!==undefined&&f.hostId!=='local'){
+      if(!validHostId(f.hostId))throw Error('无效的主机标识 '+f.hostId);
+      win.hostId=f.hostId;
+    }
+    if(f.params!==undefined)win.params=structuredClone(f.params);
+    return win;
+  });
+}
+function validPresetResult(result){
+  const ids=new Set();
+  if(result&&typeof result==='object'&&!result.axis&&!result.type&&('tree' in result||'floats' in result)){
+    const tree=result.tree??null;
+    const floats=Array.isArray(result.floats)?result.floats:[];
+    if(tree===null){if(!floats.length)return false;}
+    else if(!valid(tree,0,ids))return false;
+    for(const f of floats)if(!validFloat(f,ids))return false;
+    return true;
+  }
+  return valid(result,0,ids);
+}
 export function decodePacket(buffer){
   if(!(buffer instanceof ArrayBuffer)||buffer.byteLength<8)return;
   const view=new DataView(buffer),length=view.getUint32(4,true);
@@ -220,19 +263,38 @@ export function pluginHost(boot,services){
         await install(id,mod.activate);
       }catch(e){failures.push(id);console.error('Plugin '+id,e);}
     }
+    for(const spec of Array.isArray(boot.presets)?boot.presets:[]){
+      try{
+        if(!spec||typeof spec!=='object'||typeof spec.key!=='string'||!presetKey.test(spec.key)
+            ||typeof spec.title!=='string'||!spec.title.trim()){
+          throw Error('无效的配置预设');
+        }
+        const ic=typeof spec.icon==='string'&&spec.icon?spec.icon:'overview';
+        const order=typeof spec.order==='number'&&Number.isFinite(spec.order)?spec.order:50;
+        const build=()=>{
+          const tree=spec.tree?materializeTree(spec.tree):null;
+          const floats=materializeFloats(spec.floats);
+          return floats.length||tree===null?{tree,floats}:tree;
+        };
+        layouts.set(spec.key,{title:spec.title.trim(),ic,build,order,fromConfig:true});
+      }catch(e){console.error('Config preset '+(spec?.key||''),e);}
+    }
     for(const [key,layout] of [...layouts].sort((a,b)=>a[1].order-b[1].order)){
-      const {title,ic,build}=layout;
-      presets[key]=[title,ic,()=>{
+      const {title,ic,build,fromConfig}=layout;
+      const wrapped=()=>{
         try{
-          const tree=build();
-          if(!valid(tree))throw Error('窗口树无效');
-          return tree;
+          const result=build();
+          if(!validPresetResult(result))throw Error('窗口树无效');
+          return result;
         }catch(err){
           console.error('Preset '+key,err);
           services.notify('预设加载失败 · '+title);
           return leaf();
         }
-      }];
+      };
+      if(fromConfig)wrapped.fromConfig=true;
+      delete presets[key];
+      presets[key]=[title,ic,wrapped];
     }
   }
   return {

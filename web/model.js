@@ -49,6 +49,12 @@ export function validFloat(f,ids=new Set()) {
   if (f.z!==undefined&&(typeof f.z!=='number'||!Number.isFinite(f.z))) return false;
   ids.add(f.id); return true;
 }
+export function unpackPreset(raw) {
+  if (raw && typeof raw==='object' && !raw.axis && !raw.type && ('tree' in raw || 'floats' in raw)) {
+    return {tree:raw.tree??null,floats:Array.isArray(raw.floats)?raw.floats:[]};
+  }
+  return {tree:raw??null,floats:[]};
+}
 export function loadLayout(key) {
   function upgrade(n){
     if(n.axis){n.id??='g'+crypto.randomUUID().slice(0,12);n.folded??=false;upgrade(n.a);upgrade(n.b);}

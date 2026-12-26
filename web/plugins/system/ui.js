@@ -106,6 +106,10 @@ export function dataGrid(root,columns,initial,open){
       const record=list[start+i];
       if(!row){
         row=element('div','sys-row');row.setAttribute('role','row');
+        if(open){
+          row.classList.add('sys-clickable');
+          row.onclick=e=>{if(!e.target.closest('button'))open(row.record);};
+        }
         columns.forEach(([name],j)=>{
           const c=element('div','sys-col-'+name);c.setAttribute('role','cell');
           if(open&&j===0){

@@ -64,10 +64,14 @@ case "$role" in
         if [[ ! -v FIELDDECK_HOSTS && -f $config_dir/hosts.json ]]; then
             hosts_args=(--hosts "$config_dir/hosts.json")
         fi
+        presets_args=()
+        if [[ ! -v FIELDDECK_PRESETS && -f $config_dir/presets.json ]]; then
+            presets_args=(--presets "$config_dir/presets.json")
+        fi
         exec /usr/bin/python3 -B server/bridge.py \
             --host "${FIELDDECK_HOST:-${ROBOT_CONSOLE_HOST:-0.0.0.0}}" --port "${FIELDDECK_PORT:-${ROBOT_CONSOLE_PORT:-8765}}" \
             --root "${FIELDDECK_ROOT:-${ROBOT_CONSOLE_FILES:-$project_dir}}" --state "$state" \
-            --cert "$config_dir/server.crt" --key "$config_dir/server.key" "${hosts_args[@]}" "$@"
+            --cert "$config_dir/server.crt" --key "$config_dir/server.key" "${hosts_args[@]}" "${presets_args[@]}" "$@"
         ;;
     accounts)
         exec /usr/bin/python3 -B server/accounts.py --state "$state" "$@"

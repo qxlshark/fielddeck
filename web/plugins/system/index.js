@@ -1,6 +1,7 @@
 import {overview} from './overview.js';
 import {tasks} from './tasks.js';
 import {network} from './network.js';
+import {htop} from './htop.js';
 import {element} from './ui.js';
 
 export function activate(api){
@@ -94,6 +95,8 @@ export function activate(api){
     description:'查看各核心负载、资源趋势与进程排行',mount:mount(tasks),detailWidth:505,detailHeight:342});
   api.pane({type:'network',title:'网络监控',icon:'network',permission:'system.read',aliases:['流量','网卡','吞吐','TCP'],
     description:'查看网卡状态、收发速率和历史趋势',mount:mount(network),detailWidth:375,detailHeight:225});
+  api.pane({type:'htop',title:'资源监控 (htop)',icon:'pulse',permission:'system.read',aliases:['htop','top','性能监控','进程监控'],
+    description:'紧凑多核 CPU、内存、核显、温度与实时进程表（类 htop 视图）',mount:mount(htop),detailWidth:420,detailHeight:240});
   api.preset('system','设备监控','host',()=>api.split('x',.38,
     api.split('y',.52,api.leaf('overview'),api.leaf('network')),api.leaf('tasks')),1);
 }

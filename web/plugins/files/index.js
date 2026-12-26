@@ -40,8 +40,21 @@ function validLeafName(raw){
   if(!name||name==='.'||name==='..'||name.includes('/')||name.includes('\\')||name.includes('\0'))return '';
   return name;
 }
-function downloadUrl(hostId,filePath){
+const IMAGE_EXTS=new Set(['.png','.jpg','.jpeg','.gif','.webp']);
+function isRasterImage(filePath){
+  const name=basename(filePath).toLowerCase();
+  const dot=name.lastIndexOf('.');
+  return dot>0&&IMAGE_EXTS.has(name.slice(dot));
+}
+function isBinaryOrLargeError(err){
+  const code=err?.code;
+  if(code==='binary'||code==='encoding'||code==='size')return true;
+  const msg=String(err?.message||'');
+  return /二进制|UTF-8|解码|过大|超过/.test(msg);
+}
+function downloadUrl(hostId,filePath,{inline=false}={}){
   const q=new URLSearchParams({hostId:hostId||'local',path:filePath});
+  if(inline)q.set('inline','1');
   return '/api/files/download?'+q.toString();
 }
 async function uploadBinary(hostId,dirPath,filename,body,{overwrite=true}={}){
@@ -170,12 +183,17 @@ export function activate(api){
       dot.hidden=!m.editor?.dirty;
       notice.hidden=!m.error;reason.textContent=m.error||'';disk.hidden=!m.conflict;
       status.textContent=m.uploading?m.uploading:m.loading?'正在读取…':m.saving?'正在保存…':m.readOnly?'只读 · '+m.readOnly:
-        m.editor?.dirty?'尚未保存':m.saved?'已保存':m.editor?'可编辑':'';
+        m.editor?.dirty?'尚未保存':m.saved?'已保存':m.editor?'可编辑':
+        m.preview?(m.preview.kind==='image'?'图片预览':'二进制 / 大文件预览'):'';
       status.title=status.textContent;
       foot.dataset.readonly=String(!!m.readOnly);
-      meta.textContent=m.editor?[m.editor.language,formatSize(m.size),m.bom?'UTF-8 BOM':'UTF-8',m.eol].join('   '):'';
+      meta.textContent=m.editor
+        ?[m.editor.language,formatSize(m.size),m.bom?'UTF-8 BOM':'UTF-8',m.eol].join('   ')
+        :m.preview
+          ?[m.preview.kind==='image'?'IMAGE':'BINARY',m.preview.size!=null?formatSize(m.preview.size):'',m.preview.dims||''].filter(Boolean).join('   ')
+          :'';
       cursor.textContent=m.editor?.position||'';
-      foot.hidden=!m.editor&&!m.loading&&!m.uploading;
+      foot.hidden=!m.editor&&!m.preview&&!m.loading&&!m.uploading;
       listing.inert=busy;
       ctx.setTopic(topic());
     }
@@ -190,7 +208,7 @@ export function activate(api){
       a.remove();
     }
     async function reloadCurrentDir(){
-      if(m.editor){
+      if(m.editor||m.preview){
         listing.replaceChildren();
         siblings();
       }else{
@@ -271,9 +289,11 @@ export function activate(api){
         m.uploading='';
         if(m.target.path===entry.path){
           m.target={...m.target,path:newPath};
+          if(m.preview)m.preview={...m.preview,path:newPath,name:next};
           ctx.setParams(m.target);
         }
         await reloadCurrentDir();
+        if(m.preview&&m.target.path===newPath)display();
       }catch(e){
         if(!signal.aborted){m.uploading='';m.error='重命名失败 · '+e.message;update();}
       }
@@ -327,7 +347,7 @@ export function activate(api){
         button.append(symbol,element('span','rv-entry-name',entry.name),
           element('small','',isDir?'目录':formatSize(entry.size)));
         if(entry.path===m.target.path)button.setAttribute('aria-current','true');
-        else button.onclick=()=>load(cleanTarget(entry));
+        else button.onclick=()=>load(cleanTarget(entry),isDir?null:entry.size);
         row.append(button);
         if((!isDir&&canRead)||canWrite){
           const ops=element('div','rv-entry-actions');
@@ -350,7 +370,7 @@ export function activate(api){
       listing.querySelector('[aria-current]')?.scrollIntoView({block:'nearest'});
     }
     async function siblings(){
-      if(!m.editor||!detail||m.loading||listing.childElementCount)return;
+      if(!(m.editor||m.preview)||!detail||m.loading||listing.childElementCount)return;
       const request=++siblingRequest;
       listing.textContent='正在读取…';
       try{
@@ -360,41 +380,137 @@ export function activate(api){
         if(!signal.aborted&&request===siblingRequest)listing.replaceChildren(element('p','file-empty',e.message));
       }
     }
+    function renderPreview(info){
+      if(info.kind==='image'){
+        const wrap=element('div','rv-media-preview');
+        const head=element('div','rv-media-head');
+        const metaBox=element('div','rv-media-meta');
+        const nameEl=element('strong','',info.name);
+        nameEl.title=info.path;
+        const subParts=[];
+        if(info.size!=null)subParts.push(formatSize(info.size));
+        if(info.dims)subParts.push(info.dims);
+        const subEl=element('small','',subParts.join(' · ')||info.path);
+        metaBox.append(nameEl,subEl);
+        const dl=element('button','rv-preview-btn');
+        dl.type='button';
+        dl.innerHTML=icon('download',14)+'<span>下载文件</span>';
+        dl.onclick=()=>triggerDownload({path:info.path,name:info.name});
+        head.append(metaBox,dl);
+
+        const stage=element('div','rv-image-stage');
+        const img=document.createElement('img');
+        img.src=downloadUrl(hostId,info.path,{inline:true});
+        img.alt=info.name;
+        img.onload=()=>{
+          if(signal.aborted||m.preview!==info)return;
+          info.dims=img.naturalWidth+' × '+img.naturalHeight;
+          const parts=[];
+          if(info.size!=null)parts.push(formatSize(info.size));
+          parts.push(info.dims);
+          subEl.textContent=parts.join(' · ');
+          update();
+        };
+        img.onerror=()=>{
+          if(signal.aborted||m.preview!==info)return;
+          const fallback=element('div','rv-binary-card');
+          fallback.append(
+            element('span','rv-binary-icon'),
+            element('strong','',info.name),
+            element('code','',info.path),
+            element('p','','图片无法在线预览（文件可能已损坏或受限），请尝试下载查看。')
+          );
+          fallback.querySelector('.rv-binary-icon').innerHTML=icon('file',28);
+          const btn=element('button','rv-preview-btn');
+          btn.type='button';
+          btn.innerHTML=icon('download',14)+'<span>下载到本地</span>';
+          btn.onclick=()=>triggerDownload({path:info.path,name:info.name});
+          fallback.append(btn);
+          stage.replaceChildren(fallback);
+        };
+        stage.append(img);
+        wrap.append(head,stage);
+        preview.replaceChildren(wrap);
+        return;
+      }
+      const wrap=element('div','rv-binary-stage');
+      const card=element('div','rv-binary-card');
+      const iconEl=element('span','rv-binary-icon');
+      iconEl.innerHTML=icon('file',30);
+      const titleEl=element('strong','',info.name);
+      const pathEl=element('code','',info.path);
+      const infoRow=element('div','rv-binary-meta');
+      if(info.size!=null)infoRow.append(element('span','',formatSize(info.size)));
+      const reasonEl=element('p','',info.reason||'二进制文件或超过文本编辑限制，无法在文本编辑器中打开。');
+      const dl=element('button','rv-preview-btn');
+      dl.type='button';
+      dl.innerHTML=icon('download',15)+'<span>下载到本地</span>';
+      dl.onclick=()=>triggerDownload({path:info.path,name:info.name});
+      card.append(iconEl,titleEl,pathEl);
+      if(infoRow.childElementCount)card.append(infoRow);
+      card.append(reasonEl,dl);
+      wrap.append(card);
+      preview.replaceChildren(wrap);
+    }
     function display(){
       listing.replaceChildren();preview.replaceChildren();
-      body.classList.toggle('with-editor',!!m.editor);
-      preview.hidden=!m.editor;
+      const hasView=!!(m.editor||m.preview);
+      body.classList.toggle('with-editor',hasView);
+      preview.hidden=!hasView;
       if(m.editor){
         m.editor.mount(preview,update);
+        siblings();
+      }else if(m.preview){
+        renderPreview(m.preview);
         siblings();
       }else if(m.entries)drawList(m.entries);
       update();
     }
-    async function load(target){
+    async function load(target,knownSize=null){
       if(m.loading||m.saving)return;
       if(dirty(id)&&!window.confirm('此文件有未保存的更改，仍要丢弃草稿并继续吗？'))return;
+      const resolvedSize=knownSize??m.entries?.find(item=>item.path===target.path&&item.type==='file')?.size??null;
       // Preserve the previous buffer until a replacement has loaded successfully.
       m.loading=true;m.editor?.detach();siblingRequest++;update();
       try{
         const file=target.type==='file';
+        if(file&&isRasterImage(target.path)){
+          Object.assign(m,{target:{path:target.path,type:'file'},editor:null,readOnly:'',
+            preview:{kind:'image',path:target.path,name:basename(target.path),size:resolvedSize,dims:''},
+            entries:null,version:null,size:resolvedSize,bom:false,eol:'',
+            saved:false,error:'',conflict:false});
+          ctx.setParams(m.target);
+          return;
+        }
         const [result,engine]=await Promise.all([
           ctx.request(file?'read':'files',{path:target.path}),file?import('./editor.js'):null
         ]);
         if(signal.aborted)return;
         const readOnly=file&&(result.readOnly||(!ctx.can('files.write')||!result.version?'没有写入权限':''));
         const editor=file?engine.createEditor(result.path,result.text,!!readOnly):null;
-        Object.assign(m,{target:{path:result.path,type:target.type},editor,readOnly,
+        Object.assign(m,{target:{path:result.path,type:target.type},editor,preview:null,readOnly,
           entries:result.entries,version:result.version,size:result.size,bom:result.bom,eol:result.eol,
           saved:false,error:'',conflict:false});
         ctx.setParams(m.target);
       }catch(e){
-        if(!signal.aborted){m.error='读取失败 · '+e.message;m.conflict=false;}
+        if(!signal.aborted){
+          if(target.type==='file'&&isBinaryOrLargeError(e)){
+            Object.assign(m,{target:{path:target.path,type:'file'},editor:null,readOnly:'',
+              preview:{kind:'binary',path:target.path,name:basename(target.path),size:resolvedSize,
+                reason:e.message||'二进制文件或超过文本编辑限制'},
+              entries:null,version:null,size:resolvedSize,bom:false,eol:'',
+              saved:false,error:'',conflict:false});
+            ctx.setParams(m.target);
+          }else{
+            m.error='读取失败 · '+e.message;m.conflict=false;
+          }
+        }
       }finally{
         if(!signal.aborted){m.loading=false;display();}
       }
     }
     m.loading=false;
-    if(m.editor)display();else load(m.target);
+    if(m.editor||m.preview)display();else load(m.target);
     return {
       topic,
       detail(level){detail=level==='detail';siblings();},

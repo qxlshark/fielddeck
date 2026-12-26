@@ -25,6 +25,7 @@ from manifest import (
     load_manifest,
     resolve_load_order,
 )
+from presets import PresetRegistry
 
 PROJECT = Path(__file__).resolve().parents[1]
 BUILTIN_SERVER_PLUGINS = PROJECT / 'server' / 'plugins'
@@ -187,6 +188,14 @@ class Kernel:
             state_dir = getattr(args, 'state', None)
             if state_dir:
                 self.hosts.load_file(Path(state_dir).parent / 'hosts.json', optional=True)
+        self.presets = PresetRegistry()
+        presets_path = getattr(args, 'presets', None)
+        if presets_path:
+            self.presets.load_file(Path(presets_path), optional=False)
+        else:
+            state_dir = getattr(args, 'state', None)
+            if state_dir:
+                self.presets.load_file(Path(state_dir).parent / 'presets.json', optional=True)
 
     def _load_setup(self, name, manifest):
         if manifest is not None and not manifest.source_dir.is_relative_to(BUILTIN_SERVER_PLUGINS.resolve()):
@@ -300,6 +309,7 @@ class Kernel:
             plugins=enabled,
             pluginMeta=plugin_meta,
             topics=self.allowed_topics(user),
+            presets=self.presets.list_public(),
         )
 
     def metadata(self, user, *, health=False):

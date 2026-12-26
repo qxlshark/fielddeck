@@ -1,4 +1,4 @@
-import {leaf,presets} from './model.js';
+import {leaf,presets,unpackPreset} from './model.js';
 import {makeCanvas,makeTab,currentCanvas,copyCanvas,canvasLeaves} from './workspace.js';
 import {canvasNameForm,confirmWorkspaceAction} from './workspace-ui.js';
 
@@ -16,7 +16,8 @@ export function workspaceActions({state,open,dialog,saveActive,activate,dropCanv
   function addTab(c){const t=makeTab([c]);state.tabs.push(t);select(t,c);}
   function openPreset(key){
     const [title,icon,build]=presets[key];
-    addTab(makeCanvas(title,build(),icon));
+    const {tree,floats}=unpackPreset(build());
+    addTab(makeCanvas(title,tree,icon,floats));
   }
   function newTab(){
     let n=state.tabs.length+1;
@@ -28,7 +29,9 @@ export function workspaceActions({state,open,dialog,saveActive,activate,dropCanv
     let n=tab().canvases.length+1;while(duplicate('画布 '+n))n++;
     canvasNameForm({open,dialog,title:'新建画布',value:'画布 '+n,template:true,submitLabel:'创建',submit:(name,key)=>{
       if(duplicate(name))return '此标签页已有同名画布。';
-      const preset=presets[key],c=makeCanvas(name,preset?preset[2]():leaf(),preset?preset[1]:'overview');
+      const preset=presets[key];
+      const {tree,floats}=preset?unpackPreset(preset[2]()):{tree:leaf(),floats:[]};
+      const c=makeCanvas(name,tree,preset?preset[1]:'overview',floats);
       const t=tab();t.canvases.push(c);dialog.close();select(t,c);
     }});
   }
