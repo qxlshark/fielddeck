@@ -67,6 +67,35 @@ def _validate_filename(filename: str) -> str:
     return filename
 
 
+def _remote_auto_rename_candidate(name: str, index: int, *, is_dir: bool = False) -> str:
+    suffix = f' ({index})'
+    if not is_dir:
+        dot = name.rfind('.')
+        if dot > 0:
+            stem, ext = name[:dot], name[dot:]
+            max_stem = max(1, 255 - len(suffix) - len(ext))
+            return _validate_filename(f'{stem[:max_stem]}{suffix}{ext}')
+    max_base = max(1, 255 - len(suffix))
+    return _validate_filename(f'{name[:max_base]}{suffix}')
+
+
+def _parse_sftp_all_names(output: str) -> set[str]:
+    names: set[str] = set()
+    for raw_line in output.splitlines():
+        line = raw_line.rstrip('\r\n')
+        if not line or line.startswith(('sftp>', 'total ')):
+            continue
+        match = _SFTP_LS_RE.match(line)
+        if not match:
+            continue
+        kind_char, _perms, _size, _mtime, name = match.groups()
+        clean = name.split(' -> ', 1)[0] if kind_char == 'l' and ' -> ' in name else name
+        leaf = posixpath.basename(clean) if '/' in clean else clean
+        if leaf not in ('', '.', '..'):
+            names.add(leaf)
+    return names
+
+
 def _encode_text(text: str, source: bytes, crlf: bool) -> bytes:
     if not isinstance(text, str):
         raise ValueError('需要 UTF-8 文本')
@@ -1487,6 +1516,98 @@ class SshTransport:
             self._raise_sftp_error(stderr, '重命名远端文件失败')
         return {'ok': True, 'path': src_display, 'newPath': dst_display}
 
+    async def _files_copy(self, host, rel_path: str, new_rel_path: str, *, auto_rename: bool = False) -> dict:
+        root = self._ssh_cfg(host).get('root')
+        src_display, src_abs = normalize_remote_path(root, rel_path)
+        dst_display, dst_abs = normalize_remote_path(root, new_rel_path)
+        if src_display == '/' or dst_display == '/':
+            raise RequestError('invalid', '不能复制根目录')
+        src_prefix = src_abs.rstrip('/') + '/'
+        if dst_abs.startswith(src_prefix):
+            raise RequestError('invalid', '不能将目录复制到自身或子目录中')
+
+        src_meta = await self._sftp_stat(host, src_abs)
+        if src_meta is None:
+            raise RequestError('not_found', '远端源文件或目录不存在')
+        if src_meta['type'] == 'symlink':
+            raise RequestError('restricted', '禁止操作符号链接')
+        if src_meta['type'] not in ('file', 'dir'):
+            raise RequestError('restricted', '只允许复制普通文件或目录')
+        is_dir = src_meta['type'] == 'dir'
+
+        if dst_abs == src_abs and not auto_rename:
+            if is_dir:
+                raise RequestError('invalid', '不能将目录复制到自身或子目录中')
+            raise RequestError('conflict', '目标路径已存在')
+
+        dst_parent_display = posixpath.dirname(dst_display) or '/'
+        dst_leaf = _validate_filename(posixpath.basename(dst_display))
+        dst_meta = await self._sftp_stat(host, dst_abs)
+        if dst_meta is None and dst_abs != src_abs:
+            final_display, final_abs = dst_display, dst_abs
+        elif not auto_rename:
+            raise RequestError('conflict', '目标路径已存在')
+        else:
+            dst_parent_abs = posixpath.dirname(dst_abs) or '/'
+            rc, stdout, stderr = await self._run_sftp(host, [f'ls -la {sftp_quote(dst_parent_abs)}'])
+            if rc != 0:
+                self._raise_sftp_error(stderr, '读取目标目录失败')
+            existing = _parse_sftp_all_names(stdout.decode('utf-8', 'replace'))
+            final_display = final_abs = ''
+            for i in range(1, 1000):
+                cand = _remote_auto_rename_candidate(dst_leaf, i, is_dir=is_dir)
+                if cand not in existing:
+                    cand_display = dst_parent_display.rstrip('/') + '/' + cand
+                    final_display, final_abs = normalize_remote_path(root, cand_display)
+                    break
+            if not final_abs:
+                raise RequestError('conflict', '目标目录存在过多同名文件，请手动重命名')
+
+        if final_abs == src_abs or final_abs.startswith(src_prefix):
+            raise RequestError('invalid', '不能将目录复制到自身或子目录中')
+
+        final_parent_abs = posixpath.dirname(final_abs) or '/'
+        q_src = shlex.quote(src_abs)
+        q_dst = shlex.quote(final_abs)
+        q_parent = shlex.quote(final_parent_abs)
+        cp_cmd = 'cp -RP -- "$SRC" "$DST"' if is_dir else 'cp -P -- "$SRC" "$DST"'
+        script = '\n'.join([
+            'LC_ALL=C; export LC_ALL',
+            f'SRC={q_src}',
+            f'DST={q_dst}',
+            f'DST_PARENT={q_parent}',
+            'if [ -L "$SRC" ]; then echo "FD_ERR:SYMLINK" >&2; exit 21; fi',
+            'if [ ! -f "$SRC" ] && [ ! -d "$SRC" ]; then echo "FD_ERR:NOT_FOUND" >&2; exit 22; fi',
+            'if [ -L "$DST_PARENT" ] || [ ! -d "$DST_PARENT" ]; then echo "FD_ERR:NOT_FOUND" >&2; exit 22; fi',
+            'if [ -e "$DST" ] || [ -L "$DST" ]; then echo "FD_ERR:CONFLICT" >&2; exit 23; fi',
+            f'{cp_cmd} || exit $?',
+            'if [ -d "$DST" ]; then count=$(find "$DST" 2>/dev/null | wc -l); printf "FD_COPIED:%s\\n" "$count"; else echo "FD_COPIED:1"; fi',
+            '',
+        ])
+        try:
+            rc, stdout, stderr = await self._run_ssh(
+                host, ['sh', '-s'], stdin_data=script.encode('utf-8'), timeout=60.0
+            )
+        except asyncio.TimeoutError:
+            raise RequestError('timeout', '远端文件复制超时') from None
+
+        if rc != 0:
+            err_text = stderr.decode('utf-8', 'replace')
+            if 'FD_ERR:SYMLINK' in err_text or rc == 21:
+                raise RequestError('restricted', '禁止操作符号链接')
+            if 'FD_ERR:NOT_FOUND' in err_text or rc == 22:
+                raise RequestError('not_found', '远端源文件或目标父目录不存在')
+            if 'FD_ERR:CONFLICT' in err_text or rc == 23:
+                raise RequestError('conflict', '目标路径已存在')
+            self._raise_sftp_error(stderr, '复制远端文件失败')
+
+        copied = 1
+        for line in stdout.decode('utf-8', 'replace').splitlines():
+            if line.startswith('FD_COPIED:'):
+                with contextlib.suppress(ValueError):
+                    copied = max(1, int(line.split(':', 1)[1].strip()))
+        return {'ok': True, 'path': final_display, 'type': src_meta['type'], 'copied': copied}
+
     async def _files_delete(self, host, rel_path: str) -> dict:
         root = self._ssh_cfg(host).get('root')
         display, remote_abs = normalize_remote_path(root, rel_path)
@@ -1691,6 +1812,13 @@ class SshTransport:
             return await self._files_mkdir(host, req.get('path', ''))
         if op == 'files.rename':
             return await self._files_rename(host, req.get('path', ''), req.get('newPath', ''))
+        if op == 'files.copy':
+            auto_rename = req.get('autoRename', False)
+            if not isinstance(auto_rename, bool):
+                raise RequestError('invalid', 'autoRename 参数无效')
+            return await self._files_copy(
+                host, req.get('path', ''), req.get('newPath', ''), auto_rename=auto_rename
+            )
         if op == 'files.delete':
             return await self._files_delete(host, req.get('path', ''))
         if op == 'search':

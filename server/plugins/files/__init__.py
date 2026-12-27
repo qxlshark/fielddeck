@@ -3,8 +3,9 @@ import asyncio
 import threading
 
 from host_tools import read_text
+from kernel import RequestError
 from .browse import list_files, search_workspace
-from .manage import delete_local, download_file, mkdir_local, rename_local, upload_file
+from .manage import copy_local, delete_local, download_file, mkdir_local, rename_local, upload_file
 from .save import save_text
 
 
@@ -26,6 +27,19 @@ async def mkdir_request(peer, req):
 
 async def rename_request(peer, req):
     return await asyncio.to_thread(rename_local, peer.root, req.get('path'), req.get('newPath'))
+
+
+async def copy_request(peer, req):
+    auto_rename = req.get('autoRename', False)
+    if not isinstance(auto_rename, bool):
+        raise RequestError('invalid', 'autoRename 参数无效')
+    return await asyncio.to_thread(
+        copy_local,
+        peer.root,
+        req.get('path'),
+        req.get('newPath'),
+        auto_rename=auto_rename,
+    )
 
 
 async def delete_request(peer, req):
@@ -55,4 +69,5 @@ def setup(api):
     api.operation('write', 'files.write', save_request, background=True)
     api.operation('files.mkdir', 'files.write', mkdir_request, background=True)
     api.operation('files.rename', 'files.write', rename_request, background=True)
+    api.operation('files.copy', 'files.write', copy_request, background=True)
     api.operation('files.delete', 'files.write', delete_request, background=True)

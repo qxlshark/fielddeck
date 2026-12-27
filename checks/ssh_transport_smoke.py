@@ -9,6 +9,7 @@ import os
 import pathlib
 import posixpath
 import secrets
+import shlex
 import shutil
 import sys
 import tempfile
@@ -20,7 +21,7 @@ from aiohttp.test_utils import TestServer
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'server'))
 import identity
-from bridge import Gateway
+from bridge import DEFAULT_MAX_UPLOAD_BYTES, Gateway
 from hosts import HostEntry
 from kernel import Kernel, RequestError
 from transports.ssh import (
@@ -248,6 +249,9 @@ class FakeRemoteFS:
             posixpath.join(root, 'hello.txt'): b'hello remote\n',
         }
         self.dirs: set[str] = {root}
+        self.symlinks: dict[str, str] = {
+            posixpath.join(root, 'evil_link'): '/etc/passwd',
+        }
         self.mtimes: dict[str, str] = {
             posixpath.join(root, 'hello.txt'): 'Dec 24 10:00',
         }
@@ -322,6 +326,42 @@ class FakeRemoteFS:
                     if p.startswith(self.root + '/'):
                         lines.append('f\t' + p[len(self.root) + 1:])
                 return 0, ('\n'.join(lines) + '\n').encode('utf-8'), b''
+            if 'cp -P -- "$SRC" "$DST"' in script or 'cp -RP -- "$SRC" "$DST"' in script:
+                env = {}
+                for line in script.splitlines():
+                    for key in ('SRC=', 'DST=', 'DST_PARENT='):
+                        if line.startswith(key):
+                            env[key[:-1]] = shlex.split(line[len(key):])[0]
+                src = env.get('SRC', '')
+                dst = env.get('DST', '')
+                dst_parent = env.get('DST_PARENT', '')
+                if src in self.symlinks:
+                    return 21, b'', b'FD_ERR:SYMLINK\n'
+                if src not in self.files and src not in self.dirs:
+                    return 22, b'', b'FD_ERR:NOT_FOUND\n'
+                if dst_parent not in self.dirs or dst_parent in self.symlinks:
+                    return 22, b'', b'FD_ERR:NOT_FOUND\n'
+                if dst in self.files or dst in self.dirs or dst in self.symlinks:
+                    return 23, b'', b'FD_ERR:CONFLICT\n'
+                if src in self.files:
+                    self.files[dst] = self.files[src]
+                    self.mtimes[dst] = 'Dec 24 10:30'
+                    return 0, b'FD_COPIED:1\n', b''
+                # Recursive dir copy
+                prefix = src.rstrip('/') + '/'
+                copied = 1
+                self.dirs.add(dst)
+                for d in list(self.dirs):
+                    if d.startswith(prefix):
+                        self.dirs.add(dst + d[len(src):])
+                        copied += 1
+                for f, data in list(self.files.items()):
+                    if f.startswith(prefix):
+                        new_f = dst + f[len(src):]
+                        self.files[new_f] = data
+                        self.mtimes[new_f] = 'Dec 24 10:30'
+                        copied += 1
+                return 0, f'FD_COPIED:{copied}\n'.encode('utf-8'), b''
             return 0, b'', b''
 
         if prog == 'sftp':
@@ -349,6 +389,9 @@ class FakeRemoteFS:
                             if posixpath.dirname(f) == target:
                                 mt = self.mtimes.get(f, 'Dec 24 10:00')
                                 out_lines.append(f'-rw-r--r-- 1 u g {len(data)} {mt} {posixpath.basename(f)}')
+                        for lnk, dest in sorted(self.symlinks.items()):
+                            if posixpath.dirname(lnk) == target:
+                                out_lines.append(f'lrwxrwxrwx 1 u g 11 Dec 24 10:00 {posixpath.basename(lnk)} -> {dest}')
                     else:
                         if not ignore_err:
                             return 1, b'', b'No such file or directory'
@@ -533,10 +576,48 @@ async def run_live(root: pathlib.Path, hosts_file: pathlib.Path, pwd: str):
         s_resp = await ws.receive_json()
         assert s_resp['entries'] == [{'path': '/sub/renamed.txt', 'type': 'file'}]
 
-        await ws.send_json({'op': 'files.delete', 'id': 'fd1', 'hostId': 'robot-b', 'path': '/sub/renamed.txt'})
-        assert (await ws.receive_json())['ok'] is True
+        # Remote files.copy: file copy, conflict, autoRename, recursive dir copy, quoting & security guards
+        await ws.send_json({'op': 'files.copy', 'id': 'fc1', 'hostId': 'robot-b', 'path': '/sub/renamed.txt', 'newPath': '/sub/copied.txt'})
+        fc_resp = await ws.receive_json()
+        assert fc_resp['op'] == 'files.copy' and fc_resp['path'] == '/sub/copied.txt' and fc_resp['type'] == 'file' and fc_resp['copied'] == 1
+        assert fake_fs.files['/srv/robot/sub/copied.txt'] == b'updated remote\n'
+
+        # Conflict rejected when autoRename=False
+        await ws.send_json({'op': 'files.copy', 'id': 'fc2', 'hostId': 'robot-b', 'path': '/sub/renamed.txt', 'newPath': '/sub/copied.txt'})
+        assert (await ws.receive_json())['code'] == 'conflict'
+
+        # autoRename=True picks sibling name cleanly (even for same-path paste!)
+        await ws.send_json({'op': 'files.copy', 'id': 'fc3', 'hostId': 'robot-b', 'path': '/sub/renamed.txt', 'newPath': '/sub/renamed.txt', 'autoRename': True})
+        fc3 = await ws.receive_json()
+        assert fc3['path'] == '/sub/renamed (1).txt' and fake_fs.files['/srv/robot/sub/renamed (1).txt'] == b'updated remote\n'
+
+        # Recursive directory copy & shell metacharacter quoting check
+        await ws.send_json({'op': 'files.copy', 'id': 'fc4', 'hostId': 'robot-b', 'path': '/sub', 'newPath': '/sub; id'})
+        fc4 = await ws.receive_json()
+        assert fc4['path'] == '/sub; id' and fc4['type'] == 'dir' and fc4['copied'] == 4
+        assert fake_fs.files['/srv/robot/sub; id/renamed.txt'] == b'updated remote\n'
+        last_cp_stdin = [stdin.decode() for argv, stdin in fake_fs.calls if argv[0] == 'ssh' and stdin and b'cp -RP' in stdin][-1]
+        assert "DST='/srv/robot/sub; id'" in last_cp_stdin
+
+        # Remote copy security guards: self/descendant, root, symlink, traversal/sensitive
+        await ws.send_json({'op': 'files.copy', 'id': 'fc_self', 'hostId': 'robot-b', 'path': '/sub', 'newPath': '/sub/nested', 'autoRename': True})
+        assert (await ws.receive_json())['code'] == 'invalid'
+        await ws.send_json({'op': 'files.copy', 'id': 'fc_root', 'hostId': 'robot-b', 'path': '/', 'newPath': '/root_copy'})
+        assert (await ws.receive_json())['code'] == 'invalid'
+        await ws.send_json({'op': 'files.copy', 'id': 'fc_sym', 'hostId': 'robot-b', 'path': '/evil_link', 'newPath': '/evil_copy'})
+        assert (await ws.receive_json())['code'] == 'restricted'
+        await ws.send_json({'op': 'files.copy', 'id': 'fc_trav', 'hostId': 'robot-b', 'path': '/sub/renamed.txt', 'newPath': '/../escape.txt'})
+        assert (await ws.receive_json())['code'] == 'restricted'
+        await ws.send_json({'op': 'files.copy', 'id': 'fc_env', 'hostId': 'robot-b', 'path': '/sub/renamed.txt', 'newPath': '/.env'})
+        assert (await ws.receive_json())['code'] == 'restricted'
+
+        # Clean up copied files in /sub before deleting /sub
+        for p in ('/sub/copied.txt', '/sub/renamed (1).txt', '/sub/renamed.txt'):
+            await ws.send_json({'op': 'files.delete', 'id': 'fd_' + p, 'hostId': 'robot-b', 'path': p})
+            assert (await ws.receive_json())['ok'] is True
         await ws.send_json({'op': 'files.delete', 'id': 'fd2', 'hostId': 'robot-b', 'path': '/sub'})
         assert (await ws.receive_json())['ok'] is True
+        assert DEFAULT_MAX_UPLOAD_BYTES == 512 * 1024 * 1024
 
         # Local files.mkdir, files.rename, files.delete via WS
         await ws.send_json({'op': 'files.mkdir', 'id': 'lm1', 'path': '/local_dir'})

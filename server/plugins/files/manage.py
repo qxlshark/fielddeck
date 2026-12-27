@@ -9,8 +9,13 @@ from pathlib import Path
 import secrets
 import stat
 
-from host_tools import directory, parts_of, public_name, regular
+from host_tools import dir_flags, directory, parts_of, public_name, regular
 from kernel import RequestError
+
+MAX_COPY_ENTRIES = 10_000
+MAX_COPY_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB
+MAX_COPY_DEPTH = 64
+_COPY_CHUNK_SIZE = 65536
 
 
 def _use_dir_fd() -> bool:
@@ -25,6 +30,25 @@ def validate_filename(filename: str) -> str:
     if not public_name(filename):
         raise RequestError('restricted', '此文件名受保护或包含非法字符')
     return filename
+
+
+def auto_rename_candidate(name: str, index: int, *, is_dir: bool = False) -> str:
+    """Return a sibling collision-avoidance name such as ``foo (1).txt`` or ``dir (1)``."""
+    suffix = f' ({index})'
+    if not is_dir:
+        dot = name.rfind('.')
+        if dot > 0:
+            stem, ext = name[:dot], name[dot:]
+            max_stem = max(1, 255 - len(suffix) - len(ext))
+            candidate = f'{stem[:max_stem]}{suffix}{ext}'
+            return validate_filename(candidate)
+    max_base = max(1, 255 - len(suffix))
+    candidate = f'{name[:max_base]}{suffix}'
+    return validate_filename(candidate)
+
+
+def _is_descendant_parts(src_parts: list[str], dst_parts: list[str]) -> bool:
+    return len(dst_parts) > len(src_parts) and dst_parts[:len(src_parts)] == src_parts
 
 
 def _display_path(parts: list[str]) -> str:
@@ -183,6 +207,533 @@ def delete_local(root: Path, path: str) -> dict:
         else:
             raise RequestError('restricted', '只允许删除普通文件或空目录')
     return {'ok': True, 'path': _display_path(parts)}
+
+
+def _copy_stream_to_fd(src_read, dst_fd: int, bytes_budget: int) -> int:
+    written = 0
+    while True:
+        chunk = src_read(_COPY_CHUNK_SIZE)
+        if not chunk:
+            break
+        written += len(chunk)
+        if written > bytes_budget:
+            raise RequestError('size', '复制内容超过大小上限')
+        _write_all(dst_fd, chunk)
+    return written
+
+
+def _copy_file_posix(
+    src_parent_fd: int,
+    src_name: str,
+    dst_parent_fd: int,
+    dst_name: str,
+    *,
+    overwrite: bool,
+    auto_rename: bool,
+    bytes_budget: int,
+) -> tuple[str, int]:
+    try:
+        src_info = os.stat(src_name, dir_fd=src_parent_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        raise RequestError('not_found', '源文件或目录不存在') from None
+    if stat.S_ISLNK(src_info.st_mode):
+        raise RequestError('restricted', '禁止操作符号链接')
+    if not regular(src_info):
+        raise RequestError('restricted', '只允许复制普通文件或目录')
+    if src_info.st_size > bytes_budget:
+        raise RequestError('size', '复制内容超过大小上限')
+
+    src_fd = os.open(src_name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_NOCTTY, dir_fd=src_parent_fd)
+    try:
+        actual = os.fstat(src_fd)
+        if not regular(actual) or not os.path.samestat(src_info, actual):
+            raise RequestError('conflict', '源文件状态已变更，请重试')
+        if actual.st_size > bytes_budget:
+            raise RequestError('size', '复制内容超过大小上限')
+
+        temp = '.fielddeck-copy-' + secrets.token_hex(16)
+        tmp_fd = os.open(temp, os.O_WRONLY | os.O_NOFOLLOW | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=dst_parent_fd)
+        committed = False
+        try:
+            try:
+                written = _copy_stream_to_fd(lambda n: os.read(src_fd, n), tmp_fd, bytes_budget)
+                mode = (stat.S_IMODE(actual.st_mode) & 0o777) or 0o644
+                with contextlib.suppress(OSError):
+                    os.fchmod(tmp_fd, mode)
+                os.fsync(tmp_fd)
+            finally:
+                os.close(tmp_fd)
+
+            if overwrite and not auto_rename:
+                try:
+                    existing = os.stat(dst_name, dir_fd=dst_parent_fd, follow_symlinks=False)
+                except FileNotFoundError:
+                    existing = None
+                if existing is not None:
+                    if stat.S_ISLNK(existing.st_mode) or not regular(existing):
+                        raise RequestError('restricted', '目标不是可替换的普通文件')
+                os.replace(temp, dst_name, src_dir_fd=dst_parent_fd, dst_dir_fd=dst_parent_fd)
+                committed = True
+                final_name = dst_name
+            else:
+                candidates = (
+                    [dst_name, *(auto_rename_candidate(dst_name, i, is_dir=False) for i in range(1, 1000))]
+                    if auto_rename
+                    else [dst_name]
+                )
+                final_name = ''
+                for cand in candidates:
+                    try:
+                        os.link(temp, cand, src_dir_fd=dst_parent_fd, dst_dir_fd=dst_parent_fd)
+                    except FileExistsError:
+                        if not auto_rename:
+                            raise RequestError('conflict', '目标路径已存在') from None
+                        continue
+                    except OSError as exc:
+                        if exc.errno not in (errno.EPERM, errno.ENOTSUP, errno.EXDEV, getattr(errno, 'EOPNOTSUPP', -1)):
+                            raise
+                        try:
+                            os.stat(cand, dir_fd=dst_parent_fd, follow_symlinks=False)
+                        except FileNotFoundError:
+                            os.replace(temp, cand, src_dir_fd=dst_parent_fd, dst_dir_fd=dst_parent_fd)
+                            committed = True
+                            final_name = cand
+                            break
+                        if not auto_rename:
+                            raise RequestError('conflict', '目标路径已存在') from None
+                        continue
+                    else:
+                        with contextlib.suppress(OSError):
+                            os.unlink(temp, dir_fd=dst_parent_fd)
+                        committed = True
+                        final_name = cand
+                        break
+                if not committed:
+                    raise RequestError('conflict', '目标目录存在过多同名文件，请手动重命名')
+            os.fsync(dst_parent_fd)
+            return final_name, written
+        finally:
+            if not committed:
+                with contextlib.suppress(OSError):
+                    os.unlink(temp, dir_fd=dst_parent_fd)
+    finally:
+        os.close(src_fd)
+
+
+def _copy_dir_posix(
+    src_parent_fd: int,
+    src_name: str,
+    src_info: os.stat_result,
+    dst_parent_fd: int,
+    dst_name: str,
+    *,
+    overwrite: bool,
+    auto_rename: bool,
+    max_entries: int,
+    max_bytes: int,
+) -> tuple[str, int]:
+    mode = ((stat.S_IMODE(src_info.st_mode) & 0o777) or 0o755) | 0o700
+    final_name = ''
+    if auto_rename:
+        for cand in [dst_name, *(auto_rename_candidate(dst_name, i, is_dir=True) for i in range(1, 1000))]:
+            try:
+                os.mkdir(cand, mode, dir_fd=dst_parent_fd)
+            except FileExistsError:
+                continue
+            final_name = cand
+            break
+        if not final_name:
+            raise RequestError('conflict', '目标目录存在过多同名目录，请手动重命名')
+    else:
+        try:
+            os.mkdir(dst_name, mode, dir_fd=dst_parent_fd)
+            final_name = dst_name
+        except FileExistsError:
+            if not overwrite:
+                raise RequestError('conflict', '目标路径已存在') from None
+            existing = os.stat(dst_name, dir_fd=dst_parent_fd, follow_symlinks=False)
+            if not stat.S_ISDIR(existing.st_mode):
+                raise RequestError('conflict', '目标路径已存在') from None
+            final_name = dst_name
+
+    src_root_fd = os.open(src_name, dir_flags(), dir_fd=src_parent_fd)
+    dst_root_fd = -1
+    try:
+        dst_root_fd = os.open(final_name, dir_flags(), dir_fd=dst_parent_fd)
+        dst_root_stat = os.fstat(dst_root_fd)
+        if os.path.samestat(os.fstat(src_root_fd), dst_root_stat):
+            raise RequestError('invalid', '不能将目录复制到自身或子目录中')
+    except BaseException:
+        os.close(src_root_fd)
+        if dst_root_fd >= 0:
+            os.close(dst_root_fd)
+        raise
+
+    stack: list[tuple[int, int, int]] = [(src_root_fd, dst_root_fd, 0)]
+    copied = 1
+    total_bytes = 0
+    try:
+        while stack:
+            cur_src_fd, cur_dst_fd, depth = stack.pop()
+            try:
+                with os.scandir(cur_src_fd) as items:
+                    for item in items:
+                        if not public_name(item.name):
+                            continue
+                        try:
+                            info = item.stat(follow_symlinks=False)
+                        except FileNotFoundError:
+                            continue
+                        if stat.S_ISLNK(info.st_mode):
+                            continue
+                        if stat.S_ISDIR(info.st_mode):
+                            if depth + 1 > MAX_COPY_DEPTH:
+                                raise RequestError('invalid', '目录嵌套层级过深，已中止复制')
+                            copied += 1
+                            if copied > max_entries:
+                                raise RequestError('size', f'复制条目超过上限 ({max_entries})')
+                            child_src_fd = os.open(item.name, dir_flags(), dir_fd=cur_src_fd)
+                            try:
+                                if os.path.samestat(os.fstat(child_src_fd), dst_root_stat):
+                                    os.close(child_src_fd)
+                                    continue
+                                child_mode = ((stat.S_IMODE(info.st_mode) & 0o777) or 0o755) | 0o700
+                                try:
+                                    os.mkdir(item.name, child_mode, dir_fd=cur_dst_fd)
+                                except FileExistsError:
+                                    if not overwrite:
+                                        raise RequestError('conflict', '目标路径已存在') from None
+                                    ex = os.stat(item.name, dir_fd=cur_dst_fd, follow_symlinks=False)
+                                    if not stat.S_ISDIR(ex.st_mode):
+                                        raise RequestError('conflict', '目标路径已存在') from None
+                                child_dst_fd = os.open(item.name, dir_flags(), dir_fd=cur_dst_fd)
+                            except BaseException:
+                                os.close(child_src_fd)
+                                raise
+                            stack.append((child_src_fd, child_dst_fd, depth + 1))
+                        elif regular(info):
+                            copied += 1
+                            if copied > max_entries:
+                                raise RequestError('size', f'复制条目超过上限 ({max_entries})')
+                            _, written = _copy_file_posix(
+                                cur_src_fd,
+                                item.name,
+                                cur_dst_fd,
+                                item.name,
+                                overwrite=overwrite,
+                                auto_rename=False,
+                                bytes_budget=max_bytes - total_bytes,
+                            )
+                            total_bytes += written
+            finally:
+                os.close(cur_src_fd)
+                os.close(cur_dst_fd)
+        os.fsync(dst_parent_fd)
+        return final_name, copied
+    finally:
+        for s_fd, d_fd, _ in stack:
+            with contextlib.suppress(OSError):
+                os.close(s_fd)
+            with contextlib.suppress(OSError):
+                os.close(d_fd)
+
+
+def _copy_file_win(
+    src_path: Path,
+    dst_parent: Path,
+    dst_name: str,
+    *,
+    overwrite: bool,
+    auto_rename: bool,
+    bytes_budget: int,
+) -> tuple[str, int]:
+    src_info = _check_not_symlink(src_path)
+    if src_info is None:
+        raise RequestError('not_found', '源文件或目录不存在')
+    if not regular(src_info):
+        raise RequestError('restricted', '只允许复制普通文件或目录')
+    if src_info.st_size > bytes_budget:
+        raise RequestError('size', '复制内容超过大小上限')
+
+    bin_flag = getattr(os, 'O_BINARY', 0)
+    with open(src_path, 'rb') as src_fh:
+        actual = os.fstat(src_fh.fileno())
+        if not regular(actual):
+            raise RequestError('restricted', '只允许复制普通文件或目录')
+        if actual.st_size > bytes_budget:
+            raise RequestError('size', '复制内容超过大小上限')
+
+        if overwrite and not auto_rename:
+            dest = dst_parent / dst_name
+            existing = _check_not_symlink(dest)
+            if existing is not None and not regular(existing):
+                raise RequestError('restricted', '目标不是可替换的普通文件')
+            tmp_path = dst_parent / ('.fielddeck-copy-' + secrets.token_hex(16))
+            fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | bin_flag, 0o600)
+            committed = False
+            try:
+                try:
+                    written = _copy_stream_to_fd(src_fh.read, fd, bytes_budget)
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+                os.replace(tmp_path, dest)
+                committed = True
+                return dst_name, written
+            finally:
+                if not committed:
+                    with contextlib.suppress(OSError):
+                        os.unlink(tmp_path)
+
+        candidates = (
+            [dst_name, *(auto_rename_candidate(dst_name, i, is_dir=False) for i in range(1, 1000))]
+            if auto_rename
+            else [dst_name]
+        )
+        for cand in candidates:
+            dest = dst_parent / cand
+            if dest.is_symlink():
+                if not auto_rename:
+                    raise RequestError('conflict', '目标路径已存在')
+                continue
+            try:
+                fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | bin_flag, 0o600)
+            except FileExistsError:
+                if not auto_rename:
+                    raise RequestError('conflict', '目标路径已存在') from None
+                continue
+            completed = False
+            try:
+                try:
+                    written = _copy_stream_to_fd(src_fh.read, fd, bytes_budget)
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+                completed = True
+                return cand, written
+            finally:
+                if not completed:
+                    with contextlib.suppress(OSError):
+                        os.unlink(dest)
+        raise RequestError('conflict', '目标目录存在过多同名文件，请手动重命名')
+
+
+def _copy_dir_win(
+    src_root: Path,
+    dst_parent: Path,
+    dst_name: str,
+    *,
+    overwrite: bool,
+    auto_rename: bool,
+    max_entries: int,
+    max_bytes: int,
+) -> tuple[str, int]:
+    final_name = ''
+    dst_root: Path | None = None
+    created_root = False
+    if auto_rename:
+        for cand in [dst_name, *(auto_rename_candidate(dst_name, i, is_dir=True) for i in range(1, 1000))]:
+            candidate_path = dst_parent / cand
+            if candidate_path.is_symlink():
+                continue
+            try:
+                os.mkdir(candidate_path)
+            except FileExistsError:
+                continue
+            final_name = cand
+            dst_root = candidate_path
+            created_root = True
+            break
+        if dst_root is None:
+            raise RequestError('conflict', '目标目录存在过多同名目录，请手动重命名')
+    else:
+        dst_root = dst_parent / dst_name
+        existing = _check_not_symlink(dst_root)
+        if existing is not None:
+            if not overwrite or not stat.S_ISDIR(existing.st_mode):
+                raise RequestError('conflict', '目标路径已存在')
+            final_name = dst_name
+        else:
+            try:
+                os.mkdir(dst_root)
+            except FileExistsError:
+                raise RequestError('conflict', '目标路径已存在') from None
+            final_name = dst_name
+            created_root = True
+
+    dst_root_resolved = dst_root.resolve(strict=True)
+    if src_root.resolve(strict=True) == dst_root_resolved:
+        raise RequestError('invalid', '不能将目录复制到自身或子目录中')
+
+    created_files: list[Path] = []
+    created_dirs: list[Path] = [dst_root] if created_root else []
+    stack: list[tuple[Path, Path, int]] = [(src_root, dst_root, 0)]
+    copied = 1
+    total_bytes = 0
+    try:
+        while stack:
+            cur_src, cur_dst, depth = stack.pop()
+            with os.scandir(cur_src) as items:
+                for item in items:
+                    if not public_name(item.name):
+                        continue
+                    try:
+                        # On Windows DirEntry.stat() leaves st_nlink=0; os.lstat populates st_nlink.
+                        info = os.lstat(item.path)
+                    except FileNotFoundError:
+                        continue
+                    if stat.S_ISLNK(info.st_mode):
+                        continue
+                    if stat.S_ISDIR(info.st_mode):
+                        if depth + 1 > MAX_COPY_DEPTH:
+                            raise RequestError('invalid', '目录嵌套层级过深，已中止复制')
+                        copied += 1
+                        if copied > max_entries:
+                            raise RequestError('size', f'复制条目超过上限 ({max_entries})')
+                        child_src = Path(item.path)
+                        if child_src.resolve(strict=True) == dst_root_resolved:
+                            continue
+                        child_dst = cur_dst / item.name
+                        ex = _check_not_symlink(child_dst)
+                        if ex is None:
+                            os.mkdir(child_dst)
+                            created_dirs.append(child_dst)
+                        elif not overwrite or not stat.S_ISDIR(ex.st_mode):
+                            raise RequestError('conflict', '目标路径已存在')
+                        stack.append((child_src, child_dst, depth + 1))
+                    elif regular(info):
+                        copied += 1
+                        if copied > max_entries:
+                            raise RequestError('size', f'复制条目超过上限 ({max_entries})')
+                        fname, written = _copy_file_win(
+                            Path(item.path),
+                            cur_dst,
+                            item.name,
+                            overwrite=overwrite,
+                            auto_rename=False,
+                            bytes_budget=max_bytes - total_bytes,
+                        )
+                        created_files.append(cur_dst / fname)
+                        total_bytes += written
+        return final_name, copied
+    except BaseException:
+        if created_root:
+            for path in reversed(created_files):
+                with contextlib.suppress(OSError):
+                    os.unlink(path)
+            for path in reversed(created_dirs):
+                with contextlib.suppress(OSError):
+                    os.rmdir(path)
+        raise
+
+
+def copy_local(
+    root: Path,
+    src_rel: str,
+    dst_rel: str,
+    *,
+    overwrite: bool = False,
+    auto_rename: bool = False,
+    max_entries: int = MAX_COPY_ENTRIES,
+    max_bytes: int = MAX_COPY_BYTES,
+) -> dict:
+    """Safely copy a regular file or directory within ``root`` without following symlinks."""
+    src_parts = parts_of(src_rel)
+    dst_parts = parts_of(dst_rel)
+    if not src_parts or not dst_parts:
+        raise RequestError('invalid', '不能复制根目录')
+    if _is_descendant_parts(src_parts, dst_parts):
+        raise RequestError('invalid', '不能将目录复制到自身或子目录中')
+
+    src_parent_parts, src_name = src_parts[:-1], src_parts[-1]
+    dst_parent_parts, dst_name = dst_parts[:-1], dst_parts[-1]
+
+    if _use_dir_fd():
+        try:
+            with directory(root, src_parent_parts) as src_parent, directory(root, dst_parent_parts) as dst_parent:
+                try:
+                    src_info = os.stat(src_name, dir_fd=src_parent, follow_symlinks=False)
+                except FileNotFoundError:
+                    raise RequestError('not_found', '源文件或目录不存在') from None
+                if stat.S_ISLNK(src_info.st_mode):
+                    raise RequestError('restricted', '禁止操作符号链接')
+                if stat.S_ISDIR(src_info.st_mode):
+                    if src_parts == dst_parts and not auto_rename:
+                        raise RequestError('invalid', '不能将目录复制到自身或子目录中')
+                    final_name, copied = _copy_dir_posix(
+                        src_parent,
+                        src_name,
+                        src_info,
+                        dst_parent,
+                        dst_name,
+                        overwrite=overwrite,
+                        auto_rename=auto_rename,
+                        max_entries=max_entries,
+                        max_bytes=max_bytes,
+                    )
+                    kind = 'dir'
+                elif regular(src_info):
+                    if src_parts == dst_parts and not auto_rename:
+                        if not overwrite:
+                            raise RequestError('conflict', '目标路径已存在')
+                        raise RequestError('invalid', '不能将文件复制到自身')
+                    final_name, _ = _copy_file_posix(
+                        src_parent,
+                        src_name,
+                        dst_parent,
+                        dst_name,
+                        overwrite=overwrite,
+                        auto_rename=auto_rename,
+                        bytes_budget=max_bytes,
+                    )
+                    kind = 'file'
+                    copied = 1
+                else:
+                    raise RequestError('restricted', '只允许复制普通文件或目录')
+        except FileNotFoundError:
+            raise RequestError('not_found', '父目录不存在') from None
+        except NotADirectoryError:
+            raise RequestError('invalid', '父路径不是目录') from None
+    else:
+        src_parent = _win_dir(root, src_parent_parts)
+        dst_parent = _win_dir(root, dst_parent_parts)
+        src_target = src_parent / src_name
+        src_info = _check_not_symlink(src_target)
+        if src_info is None:
+            raise RequestError('not_found', '源文件或目录不存在')
+        if stat.S_ISDIR(src_info.st_mode):
+            if src_parts == dst_parts and not auto_rename:
+                raise RequestError('invalid', '不能将目录复制到自身或子目录中')
+            final_name, copied = _copy_dir_win(
+                src_target,
+                dst_parent,
+                dst_name,
+                overwrite=overwrite,
+                auto_rename=auto_rename,
+                max_entries=max_entries,
+                max_bytes=max_bytes,
+            )
+            kind = 'dir'
+        elif regular(src_info):
+            if src_parts == dst_parts and not auto_rename:
+                if not overwrite:
+                    raise RequestError('conflict', '目标路径已存在')
+                raise RequestError('invalid', '不能将文件复制到自身')
+            final_name, _ = _copy_file_win(
+                src_target,
+                dst_parent,
+                dst_name,
+                overwrite=overwrite,
+                auto_rename=auto_rename,
+                bytes_budget=max_bytes,
+            )
+            kind = 'file'
+            copied = 1
+        else:
+            raise RequestError('restricted', '只允许复制普通文件或目录')
+
+    final_rel = _display_path([*dst_parent_parts, final_name])
+    return {'ok': True, 'path': final_rel, 'type': kind, 'copied': copied}
 
 
 def download_file(root: Path, rel_path: str):

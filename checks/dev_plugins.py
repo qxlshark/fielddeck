@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'server'))
 from host_tools import TEXT_LIMIT, read_text
 from kernel import Kernel, Peer, RequestError
 from plugins.files.browse import list_files, search_workspace
+from plugins.files.manage import copy_local
 from plugins.files.save import save_text
 from plugins.terminal.tasks import read_tasks
 
@@ -46,7 +47,7 @@ class DevPlugins(unittest.IsolatedAsyncioTestCase):
         return self.peer.ws.messages[-1]
 
     async def test_independent_plugins_and_default_authorization(self):
-        for name, expected in [('files', {'files', 'read', 'write', 'search', 'files.mkdir', 'files.rename', 'files.delete'}),
+        for name, expected in [('files', {'files', 'read', 'write', 'search', 'files.mkdir', 'files.rename', 'files.copy', 'files.delete'}),
                                ('terminal', {'tasks', 'pty-open', 'pty-close', 'pty-resize', 'pty-input'})]:
             kernel = Kernel(SimpleNamespace(root=self.root))
             kernel.install(name)
@@ -176,6 +177,98 @@ class DevPlugins(unittest.IsolatedAsyncioTestCase):
         found = search_workspace(self.root, 'match', threading.Event())
         self.assertTrue(found['truncated'])
         self.assertEqual(len(found['entries']), 120)
+
+    async def test_copy_local_and_ws_op(self):
+        # Regular & binary file copy
+        src = self.root / 'note.txt'
+        src.write_bytes(b'hello\x00world\n')
+        res = copy_local(self.root, '/note.txt', '/copied.txt')
+        self.assertEqual(res, {'ok': True, 'path': '/copied.txt', 'type': 'file', 'copied': 1})
+        self.assertEqual((self.root / 'copied.txt').read_bytes(), b'hello\x00world\n')
+
+        # Conflict guard when overwrite=False and auto_rename=False
+        with self.assertRaises(RequestError) as ctx:
+            copy_local(self.root, '/note.txt', '/copied.txt')
+        self.assertEqual(ctx.exception.code, 'conflict')
+
+        # Same-file conflict without auto_rename
+        with self.assertRaises(RequestError) as ctx:
+            copy_local(self.root, '/note.txt', '/note.txt')
+        self.assertEqual(ctx.exception.code, 'conflict')
+
+        # autoRename picks sibling suffixes cleanly (including same-path paste)
+        r1 = copy_local(self.root, '/note.txt', '/note.txt', auto_rename=True)
+        self.assertEqual(r1, {'ok': True, 'path': '/note (1).txt', 'type': 'file', 'copied': 1})
+        r2 = copy_local(self.root, '/note.txt', '/note.txt', auto_rename=True)
+        self.assertEqual(r2, {'ok': True, 'path': '/note (2).txt', 'type': 'file', 'copied': 1})
+
+        # Recursive directory copy skips disallowed sensitive entries
+        tree = self.root / 'pkg'
+        (tree / 'sub').mkdir(parents=True)
+        (tree / 'a.txt').write_text('alpha', encoding='utf-8')
+        (tree / 'sub' / 'b.txt').write_text('beta', encoding='utf-8')
+        (tree / '.env').write_text('SECRET=1', encoding='utf-8')
+        (tree / '.git').mkdir()
+        (tree / '.git' / 'config').write_text('[core]', encoding='utf-8')
+
+        dres = copy_local(self.root, '/pkg', '/pkg_copy')
+        self.assertEqual(dres, {'ok': True, 'path': '/pkg_copy', 'type': 'dir', 'copied': 4})
+        self.assertEqual((self.root / 'pkg_copy' / 'a.txt').read_text(encoding='utf-8'), 'alpha')
+        self.assertEqual((self.root / 'pkg_copy' / 'sub' / 'b.txt').read_text(encoding='utf-8'), 'beta')
+        self.assertFalse((self.root / 'pkg_copy' / '.env').exists())
+        self.assertFalse((self.root / 'pkg_copy' / '.git').exists())
+
+        # Same-dir directory copy with autoRename creates sibling dir (1)
+        dres2 = copy_local(self.root, '/pkg', '/pkg', auto_rename=True)
+        self.assertEqual(dres2, {'ok': True, 'path': '/pkg (1)', 'type': 'dir', 'copied': 4})
+        self.assertEqual((self.root / 'pkg (1)' / 'sub' / 'b.txt').read_text(encoding='utf-8'), 'beta')
+
+        # Self & descendant rejection (even with autoRename=True for descendants!)
+        for dst, auto in (('/pkg', False), ('/pkg/sub', False), ('/pkg/sub', True), ('/pkg/pkg', True)):
+            with self.assertRaises(RequestError, msg=(dst, auto)) as ctx:
+                copy_local(self.root, '/pkg', dst, auto_rename=auto)
+            self.assertEqual(ctx.exception.code, 'invalid')
+
+        # Root, traversal, and sensitive path rejection
+        for bad_src, bad_dst in (('/', '/x'), ('/note.txt', '/'), ('../outside', '/x'), ('/note.txt', '/../x'), ('/pkg/.env', '/x')):
+            with self.assertRaises((RequestError, ValueError), msg=(bad_src, bad_dst)):
+                copy_local(self.root, bad_src, bad_dst)
+
+        # Max entries & max bytes guards
+        with self.assertRaises(RequestError) as ctx:
+            copy_local(self.root, '/pkg', '/pkg_limited_entries', max_entries=2)
+        self.assertEqual(ctx.exception.code, 'size')
+        with self.assertRaises(RequestError) as ctx:
+            copy_local(self.root, '/note.txt', '/too_big.txt', max_bytes=4)
+        self.assertEqual(ctx.exception.code, 'size')
+        self.assertFalse((self.root / 'too_big.txt').exists())
+
+        # Symlink rejection (top-level rejected, nested symlink skipped)
+        outside = self.root.parent / 'outside_copy_target.txt'
+        outside.write_text('outside', encoding='utf-8')
+        sym_created = False
+        try:
+            (self.root / 'sym.txt').symlink_to(outside)
+            (tree / 'inner_sym.txt').symlink_to(outside)
+            sym_created = True
+        except OSError:
+            pass
+        if sym_created:
+            with self.assertRaises(RequestError) as ctx:
+                copy_local(self.root, '/sym.txt', '/sym_copy.txt')
+            self.assertEqual(ctx.exception.code, 'restricted')
+            dres3 = copy_local(self.root, '/pkg', '/pkg_nosym')
+            self.assertEqual(dres3['type'], 'dir')
+            self.assertFalse((self.root / 'pkg_nosym' / 'inner_sym.txt').exists())
+
+        # End-to-end WS dispatch for files.copy
+        ws_res = await self.dispatch('files.copy', path='/note.txt', newPath='/note.txt', autoRename=True)
+        self.assertEqual(ws_res['op'], 'files.copy')
+        self.assertEqual(ws_res['path'], '/note (3).txt')
+        self.assertEqual(ws_res['type'], 'file')
+        self.assertEqual(ws_res['copied'], 1)
+        ws_err = await self.dispatch('files.copy', path='/pkg', newPath='/pkg/inside', autoRename=True)
+        self.assertEqual(ws_err['code'], 'invalid')
 
     async def test_new_search_cancels_previous_without_blocking_dispatch(self):
         started = threading.Event()

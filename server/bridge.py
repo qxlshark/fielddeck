@@ -26,7 +26,7 @@ from plugins import DEFAULT_PLUGINS
 
 STATIC = PROJECT / 'web'
 PUBLIC = frozenset({'/login.css', '/login.js'})
-DEFAULT_MAX_UPLOAD_BYTES = 64 * 1024 * 1024
+DEFAULT_MAX_UPLOAD_BYTES = 512 * 1024 * 1024
 
 _ERROR_HTTP_STATUS = {
     'forbidden': 403,
