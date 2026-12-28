@@ -27,13 +27,15 @@ function exampleApp(){
     const plugin=join(app,dir,'plugins','example');
     mkdirSync(plugin,{recursive:true});
     for(const file of readdirSync(join(cwd,dir),{withFileTypes:true})){
-      if(!file.isFile()||dir==='server'&&!['accounts.py','bridge.py','kernel.py','identity.py'].includes(file.name))continue;
+      if(!file.isFile()||dir==='server'&&!['accounts.py','bridge.py','host_tools.py','hosts.py','kernel.py','identity.py','manifest.py','presets.py','remote_server.py'].includes(file.name))continue;
       copyFileSync(join(cwd,dir,file.name),join(app,dir,file.name));
     }
     const source=doc.replaceAll('\r','').split('```'+language+'\n')[1]?.split('\n```')[0];
     assert(source);writeFileSync(join(plugin,target),source+'\n');
   }
-  for(const file of ['VERSION','server/plugins/__init__.py'])copyFileSync(join(cwd,file),join(app,file));
+  mkdirSync(join(app,'server','transports'),{recursive:true});
+  for(const file of ['VERSION','server/plugins/__init__.py','server/transports/__init__.py','server/transports/remote.py','server/transports/ssh.py'])
+    copyFileSync(join(cwd,file),join(app,file));
   return app;
 }
 const base='http://127.0.0.1:'+port+'/';

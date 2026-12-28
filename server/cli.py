@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Command-line wrapper for Fielddeck gateway, account management, and simulation."""
+"""Command-line wrapper for Fielddeck gateway, remote worker, and account management."""
 from __future__ import annotations
 
 from importlib.metadata import PackageNotFoundError, version as pkg_version
@@ -33,7 +33,6 @@ def _usage() -> str:
         '  gateway        Start the Fielddeck HTTPS/WebSocket gateway\n'
         '  remote-server  Start the headless loopback-only remote worker\n'
         '  accounts       Manage local Fielddeck user accounts\n'
-        '  sim            Start the standalone warehouse ROS 2 simulator\n'
         '  version        Print the Fielddeck version\n'
     )
 
@@ -47,7 +46,7 @@ def main(argv: list[str] | None = None) -> int:
     if command in ('version', '--version', '-V'):
         print(_version())
         return 0
-    if command not in ('gateway', 'remote-server', 'accounts', 'sim'):
+    if command not in ('gateway', 'remote-server', 'accounts'):
         print(f'fielddeck: unknown command: {command}\n{_usage()}', file=sys.stderr, end='')
         return 2
     _ensure_server_path()
@@ -66,9 +65,6 @@ def main(argv: list[str] | None = None) -> int:
                 accounts.main()
             except ValueError as exc:
                 sys.exit(str(exc))
-        elif command == 'sim':
-            import sim
-            sim.main()
     finally:
         sys.argv = old_argv
     return 0

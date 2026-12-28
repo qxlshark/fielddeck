@@ -43,9 +43,9 @@ API 2 完全向后兼容 API 1 插件：没有 `plugin.json` 的内置插件、�
 - 在 `fielddeck remote-server` 中仅装载 `scope` 为 `'server'` 或 `'both'` 的插件，自动跳过 `'client'`-only 插件。
 - 可选路径字段：`serverEntry`、`clientDir`、`clientEntry` 必须为相对 POSIX 路径，禁止 `..`、绝对路径及符号链接逃逸。
 
-### 外部插件目录（`FIELDDECK_PLUGIN_DIRS`）
+### 外部插件目录（`FIELDDECK_PLUGIN_DIRS`）与启动前钩子
 
-除内置 `server/plugins/` 与 `web/plugins/` 外，可通过环境变量 `FIELDDECK_PLUGIN_DIRS`（使用 `os.pathsep` 分隔多个路径）或命令行参数 `--plugin-dir`（可重复）加载外部插件目录。外部插件目录结构支持：
+核心内置 4 个基础设施插件（`system`、`services`、`terminal`、`files`），领域插件（如 `fielddeck-plugin-ros2`、`fielddeck-plugin-mc`）作为独立仓库维护。除内置 `server/plugins/` 与 `web/plugins/` 外，可通过环境变量 `FIELDDECK_PLUGIN_DIRS`（使用 `os.pathsep` 分隔多个路径）、`~/.config/fielddeck/plugin-dirs` 文件（每行一个路径）或命令行参数 `--plugin-dir`（可重复）加载外部插件目录。外部插件目录结构支持：
 
 ```text
 <plugin_dir>/
@@ -53,6 +53,8 @@ API 2 完全向后兼容 API 1 插件：没有 `plugin.json` 的内置插件、�
   server/__init__.py   # 或 __init__.py / server.py / 显式 serverEntry
   web/index.js         # 或 client/index.js / 显式 clientDir + clientEntry
 ```
+
+若外部插件需要额外环境变量（例如 `source /opt/ros/humble/setup.bash`），可将其写入 `~/.config/fielddeck/pre-start.sh`，`scripts/serve.sh` 会在启动网关前自动加载该钩子。
 
 网关统一通过 `/plugins/<id>/<subpath>` 提供外部插件的前端资源，复用登录鉴权与插件权限校验，并严格执行目录边界校验与符号链接拒绝。
 
@@ -147,7 +149,7 @@ ROS 2 插件协商 `packed: true` 后，用 X、Y、Z、强度四列小端 int32
 - `when()` 是纯条件，判断当前画布、权限、连接与目标。保持计算轻量，内部避免调用 `ownsInput`。若同一 `exclusive` 组有多个消费者同时符合条件，该组暂停接收，先前的消费者收到复位。可用 `api.ownsInput(id)` 检查是否能接收输入。
 - `handle(event)` 处理命令分发后剩余的按键，`pointer(event)` 处理指针按下、移动与菜单事件。返回 true 表示消费该事件。移动处理仅跟踪本插件已捕获的指针。即使焦点移入编辑器，`release(event)` 仍接收 keyup、pointerup、pointercancel 与 pointerout，用于清除旧状态。
 - `poll(now)` 约每 50 ms 接收一次单调时钟值，不能当作硬实时定时器。页面隐藏、焦点丢失和编辑期间暂停采样。`reset(reason)` 负责释放按键和已有控制，回调应可重复调用。画布切换、断链或出现竞争时需要回中，不能用恢复后的第一次采样重放旧指令。
-- 输入状态独立于 `mount`。诊断窗口折叠时销毁绘制器，设备仍可工作。目标侧必须独立执行权限和超时检查。完整示例见 [ROS 2 注册](../web/plugins/ros2/index.js)与[运动映射](../web/plugins/ros2/input.js)。
+- 输入状态独立于 `mount`。诊断窗口折叠时销毁绘制器，设备仍可工作。目标侧必须独立执行权限和超时检查。完整参考实现见外部插件仓库 `fielddeck-plugin-ros2`（`web/index.js` 与 `web/input.js`）。
 
 ## 组合验证
 

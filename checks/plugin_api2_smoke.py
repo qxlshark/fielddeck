@@ -40,20 +40,13 @@ def assert_raises(exc_type, fn, *args, match=None, **kwargs):
 
 def test_builtin_manifests():
     registry = discover_plugins(BUILTIN_SERVER_PLUGINS, BUILTIN_WEB_PLUGINS)
-    for name in ('system', 'services', 'terminal', 'files', 'ros2'):
-        assert name in registry, f'Missing built-in manifest {name}'
+    assert set(registry) == {'system', 'services', 'terminal', 'files'}, set(registry)
+    for name in ('system', 'services', 'terminal', 'files'):
         m = registry[name]
         assert m.api_version == 2 and m.scope == 'both'
         assert m.client_dir == (BUILTIN_WEB_PLUGINS / name).resolve()
         assert m.client_entry == 'index.js'
-    ros2 = registry['ros2']
-    assert ros2.external_requirements and ros2.external_requirements[0]['check'] == 'module:rclpy'
-    assert 'rclpy' not in sys.modules
-    missing = check_external_requirements(ros2)
-    assert 'rclpy' not in sys.modules
-    if missing:
-        assert missing[0]['name'] == 'ROS 2 (rclpy)' and missing[0]['hint']
-    print('PASS: built-in API 2 manifests discovered and ros2 externalRequirements checked without importing rclpy')
+    print('PASS: 4 built-in core API 2 manifests discovered (system, services, terminal, files)')
 
 
 def test_manifest_validation_and_deps(tmp: Path):
@@ -62,6 +55,7 @@ def test_manifest_validation_and_deps(tmp: Path):
     (base / '__init__.py').write_text('def setup(api): pass\n', encoding='utf-8')
     (base / 'web' / 'index.js').write_text('export function activate(){}\n', encoding='utf-8')
 
+    assert 'xmlrpc' not in sys.modules
     valid = parse_manifest({
         'id': 'demo_one',
         'version': '1.0.0',
@@ -70,6 +64,7 @@ def test_manifest_validation_and_deps(tmp: Path):
         'requires': ['system'],
         'externalRequirements': [
             {'name': 'JSON stdlib', 'check': 'module:json', 'hint': 'built-in'},
+            {'name': 'XMLRPC stdlib', 'check': 'module:xmlrpc', 'hint': 'built-in'},
             {'name': 'Missing Tool', 'check': 'bin:fielddeck_missing_bin_999', 'hint': 'install tool'},
             {'name': 'Missing Mod', 'check': 'module:fielddeck_missing_mod_999', 'hint': 'pip install mod'},
             {'name': 'Missing File', 'check': 'file:/nonexistent/fielddeck/file.conf', 'hint': 'create file'},
@@ -77,6 +72,7 @@ def test_manifest_validation_and_deps(tmp: Path):
     }, base)
     assert valid.api_version == 2
     missing = check_external_requirements(valid)
+    assert 'xmlrpc' not in sys.modules
     assert [m['check'] for m in missing] == [
         'bin:fielddeck_missing_bin_999',
         'module:fielddeck_missing_mod_999',

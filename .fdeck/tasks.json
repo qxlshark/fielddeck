@@ -7,18 +7,17 @@
       "command": "df -h ."
     },
     {
-      "title": "ROS 2 环境",
-      "requires": "ros2.read",
-      "description": "显示当前终端的 ROS 发行版与通信域。",
+      "title": "查看系统负载与内存",
+      "description": "显示主机运行时间、平均负载与内存占用摘要。",
       "type": "bash",
-      "command": "printf 'ROS_DISTRO=%s\\nROS_DOMAIN_ID=%s\\n' \"${ROS_DISTRO:-unknown}\" \"${ROS_DOMAIN_ID:-0}\""
+      "command": "uptime && free -h"
     },
     {
-      "title": "列出 ROS 2 话题",
-      "requires": "ros2.read",
-      "description": "查看当前 ROS 域中的话题及消息类型。",
+      "title": "查看失败的 systemd 单元",
+      "requires": "services.read",
+      "description": "列出当前主机处于失败状态的用户级与系统级服务。",
       "type": "bash",
-      "command": "ros2 topic list -t"
+      "command": "systemctl --user --failed --no-pager; systemctl --failed --no-pager"
     }
   ]
 }

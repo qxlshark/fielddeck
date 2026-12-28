@@ -1,4 +1,4 @@
-"""Linux/ROS Python regression checks. Uses temporary files and a local PTY, no robot."""
+"""Linux Python regression checks. Uses temporary files and a local PTY."""
 
 import asyncio
 import json
@@ -56,6 +56,7 @@ class WorkspaceChecks(unittest.IsolatedAsyncioTestCase):
     async def settle(self):
         await asyncio.wait_for(asyncio.gather(*self.peer.background),3)
 
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux descriptor-relative I/O')
     async def test_config_reloads_without_execution(self):
         self.assertEqual(read_tasks(self.root), [])
         self.config.write_text(json.dumps({'tasks': [self.task]}))
@@ -78,6 +79,7 @@ class WorkspaceChecks(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, 'tasks.json'):
             read_tasks(self.root)
 
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux symlinks')
     def test_path_search_bounds_and_symlinks(self):
         (self.root / 'Sensor').mkdir()
         (self.root / 'Sensor' / 'scan.txt').write_text('content-only')
@@ -117,6 +119,7 @@ class WorkspaceChecks(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(next(m for m in self.ws.messages if m.get('id')=='s1')['cancelled'])
             self.assertEqual(next(m for m in self.ws.messages if m.get('id')=='s2')['entries'],[])
 
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux PTY')
     async def test_command_pty_runs_once_and_stays_interactive(self):
         command = "printf 'x' >> launches; mkdir child; cd child; printf 'TASK_OK\\n'"
         request = {'op': 'pty-open', 'id': 'task-shell', 'command': command}

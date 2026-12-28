@@ -1,6 +1,6 @@
 # Fielddeck 0.3.0 · 多主机设备工作台
 
-从局域网浏览器打开 `https://<host>:8765/`（示例 `https://device.local:8765/`）。在同一页组合多台主机的设备监控、服务、项目文件（含上传下载与管理）、终端与机器人视图。0.3.0 在 0.2.0 单机测试版基础上交付 **插件 API 2**、**多主机目录（`hosts.json`）**、**Layer 1 零安装 OpenSSH/SFTP 传输层**、**Layer 2 按需无头远端工作进程（`fielddeck remote-server`）** 以及 **多链路端点选择器（`api.linkSelector` + `hosts.reportLink`）**。参考[部署说明](scripts/DEPLOY.md)、[TLS 与自签证书指南](docs/tls-guide.md)、[插件接口与最小示例](docs/plugins.md)、[版本路线](docs/roadmap.md)和[多主机组网规划](docs/networking.md)。
+从局域网浏览器打开 `https://<host>:8765/`（示例 `https://device.local:8765/`）。在同一页组合多台主机的设备监控、服务、项目文件（含同机复制、跨窗格拖拽与递归文件夹上传）、终端以及外部领域插件视图。0.3.0 在 0.2.0 单机测试版基础上交付 **插件 API 2**、**多主机目录（`hosts.json`）**、**Layer 1 零安装 OpenSSH/SFTP 传输层**、**Layer 2 按需无头远端工作进程（`fielddeck remote-server`）** 以及 **多链路端点选择器（`api.linkSelector` + `hosts.reportLink`）**。参考[部署说明](scripts/DEPLOY.md)、[TLS 与自签证书指南](docs/tls-guide.md)、[插件接口与最小示例](docs/plugins.md)、[版本路线](docs/roadmap.md)和[多主机组网规划](docs/networking.md)。
 
 ## 首次登录
 
@@ -17,21 +17,29 @@ ssh <host> "cat ~/.config/fielddeck/identity/initial-password"
 
 | 角色 | 可执行的操作 |
 | --- | --- |
-| viewer 只读用户 | 查看设备、进程基本信息、网络概览、服务清单及已启用的 ROS 2 视图 |
-| operator 操作员 | 只读权限及 ROS 2 手动控制、停止和导航目标 |
-| admin 管理员 | 操作员权限、进程命令行、网络连接详情、日志、白名单服务操作、文件读写、Bash 和项目任务 |
+| viewer 只读用户 | 查看设备、进程基本信息、网络概览、服务清单及已启用外部插件的只读视图 |
+| operator 操作员 | 只读权限及已启用外部插件授予操作员的控制能力（如 `ros2.drive`、`mc.control`） |
+| admin 管理员 | 操作员权限、进程命令行、网络连接详情、日志、白名单服务操作、文件读写、Bash、项目任务及外部插件管理能力 |
 
 管理员可以使用网关运行账号的 Bash，会拥有该 Linux 用户能访问的资源。文件根目录及可管理服务清单仅约束相应插件的操作。只给受信任的用户分配管理员。布局以浏览器站点为单位共用，窗口存在不代表当前账号有权读取内容。
 
-## 默认插件和起始画布
+## 内置核心插件与外部插件
+
+Fielddeck 核心内置 4 个通用基础设施插件，默认全部启用；业务与领域插件作为独立外部插件仓库维护，通过 `FIELDDECK_PLUGIN_DIRS` 或 `~/.config/fielddeck/plugin-dirs` 按需装载。
 
 | 插件标识 | 预设和窗口 | 行为 |
 | --- | --- | --- |
 | `system` | 设备监控 · 设备概述、任务管理器、网络监控、资源监控 (htop) | 查看 CPU、每核使用率、GPU、温度、内存、文件系统、网卡与吞吐历史；提供紧凑类 `htop` 实时监控窗格。点击表头排序，可筛选和暂停进程列表。管理员可查看系统允许读取的进程命令行和连接端点。 |
 | `services` | 服务管理 | 切换系统服务、用户服务，搜索名称并点选服务。管理员可以跟随日志，确认后启动、停止、重启、启用或禁用白名单中的服务。切换自启不会同时启动或停止服务。 |
 | `terminal` | 终端与文件 · Bash 终端 | 独立 Linux PTY，xterm.js 按需加载。可跟文件插件一起或单独使用。 |
-| `files` | 终端与文件 · 文件浏览 | 浏览、搜索、新建目录、重命名、删除及通过同源 HTTPS 流式上传/下载项目文件；支持 CodeMirror 6 查看编辑与 Ctrl + S 原子保存、安全栅格图片在线预览及二进制/大文件信息下载卡片；跨主机无缝经 SFTP 透明执行。 |
-| `ros2` 可选 | 运行总览、导航与建图、输入调试 | 8 类窗口。示例主机启用仓库仿真，通用运维安装无需 ROS 2。 |
+| `files` | 终端与文件 · 文件浏览 | 浏览、搜索、新建目录、重命名、删除、同机文件/目录复制、跨窗格拖拽复制（按住 `Shift` 移动）、跨窗格共享剪贴板、递归文件夹拖拽上传及同源 HTTPS 流式上传/下载；支持 CodeMirror 6 查看编辑与 Ctrl + S 原子保存、安全栅格图片在线预览及二进制/大文件信息下载卡片；跨主机无缝经 SFTP 透明执行。 |
+
+**独立外部插件仓库（Plugin API 2）**：
+
+- `fielddeck-plugin-ros2`：ROS 2 遥测、点云与代价图 `FDP1` 二进制打包、独立 `/video` H.264/JPEG 视频流、键鼠/手柄运动控制、仓库仿真器、体素建图节点与 Jetson 原生 EGL 相机。
+- `fielddeck-plugin-mc`：基于 `tmux` 的多实例 Minecraft 服务端托管、崩溃自动重启、多窗格共享日志终端与非阻塞目录磁盘统计。
+
+加载需要特定运行时环境的外部插件（例如 ROS 2 或 Conda）时，可在 `~/.config/fielddeck/pre-start.sh` 中编写环境初始化脚本，`scripts/serve.sh` 会在启动网关前自动 `source` 该钩子，核心代码无需硬编码任何领域环境。
 
 首次打开默认进入“设备监控”。旧工作区保留标签页、命名、焦点与分栏，新增预设首次加入第一个标签页。通过命令面板搜索“打开预设布局”可在新标签中打开原始模板。权限不足或禁用插件时，旧窗口保留原位置并显示不可用。
 
@@ -70,7 +78,7 @@ fielddeck accounts list
 fielddeck remote-server --plugins system,files --root /srv/project --port 0
 ```
 
-也支持直接运行 `python3 -m server.cli <command>` 或现有 `bash scripts/serve.sh <gateway|accounts|sim>`。身份认证仅依赖 Python 标准库 `sqlite3` 与 `hashlib.scrypt`（无需 Django），运行时仅需 `aiohttp` 与 `psutil`。
+也支持直接运行 `python3 -m server.cli <command>` 或现有 `bash scripts/serve.sh <gateway|accounts>`。身份认证仅依赖 Python 标准库 `sqlite3` 与 `hashlib.scrypt`（无需 Django），运行时仅需 `aiohttp` 与 `psutil`。
 
 ## 多主机运维与分层传输
 
@@ -107,13 +115,13 @@ fielddeck remote-server --plugins system,files --root /srv/project --port 0
 
 | 输入 | 操作 |
 | --- | --- |
-| 普通文字，如 `向左拆分`、`另存为`、`ROS 2 环境` | 匹配内置命令和项目任务的标题、简介等字段 |
+| 普通文字，如 `向左拆分`、`另存为`、`检查工作目录磁盘空间` | 匹配内置命令和项目任务的标题、简介等字段 |
 | `> pwd` | 打开新的 Bash 标签页，在项目工作目录执行命令 |
 | `?tasks.json` | 搜索目标主机项目根目录下的文件名及路径。选择文件会在当前画布的浮动窗口预览文本，选择目录会展开其内容 |
 
 内置命令包括向四个方向拆分、关闭当前窗口、布局另存为、布局搜索、账号与登录、打开预设、切换标签页。**保存当前窗口布局为…** 在本标签页创建独立副本，并保留原画布为当前画布。重名时会询问是否覆盖。布局搜索仅列出当前标签页的画布，标签页搜索列出所有工作站标签。
 
-在网关的文件根目录编辑 [`.fdeck/tasks.json`](.fdeck/tasks.json)。重新打开命令面板即可读取修改。每个 Bash 任务可指定标题、简介和命令。可选的 `requires` 字段填写单个能力名称，例如 `ros2.read`，用于在不具备对应功能时隐藏任务。以下示例适用于任何启用终端的部署。
+在网关的文件根目录编辑 [`.fdeck/tasks.json`](.fdeck/tasks.json)。重新打开命令面板即可读取修改。每个 Bash 任务可指定标题、简介和命令。可选的 `requires` 字段填写单个能力名称（例如 `services.read` 或外部插件能力 `ros2.read`），用于在不具备对应功能时隐藏任务。以下示例适用于任何启用终端的部署。
 
 ```json
 {
@@ -132,74 +140,12 @@ fielddeck remote-server --plugins system,files --root /srv/project --port 0
 
 项目中的任务可以执行任意 Bash 命令。运行前请检查命令内容与项目来源。
 
-## ROS 2 遥控
-
-以下功能要求启用 `ros2`，且当前画布至少含一个可用的 ROS 2 窗口。
-
-| 输入 | 动作 |
-| --- | --- |
-| W / S、A / D | 前进 / 后退、左移 / 右移 |
-| J / K | 逆时针 / 顺时针旋转 |
-| Space 或顶部的停止运动 | 向 ROS 发布停车指令 |
-| Shift | 键盘油门，3 倍基础速度 |
-| 鼠标按住遥控面板键帽 | 与相应按键相同，松开即释放 |
-| 在画布按住 Alt + 鼠标左键拖动 / 右键横拖 | 按位移比例平移 / 旋转，松开即释放。遥控面板可折叠 |
-| 标准手柄左摇杆 | 平面平移 |
-| 右摇杆左右 | 旋转，纵轴仅监视 |
-| LT 左扳机 | 速度倍率为 1 − LT，完全按下停车 |
-| RT 右扳机 | 速度倍率为 1 + 2 × RT，刹车时按 LT 计算 |
-
-**全局设置**可以调整基础线速度、角速度、摇杆死区和启用的输入源。运动向量经过归一化，斜向平移保持相同的速度上限。键鼠和手柄同时给出方向时，键鼠优先，左扳机刹车仍有效。切到相机、折叠手柄窗或关闭遥控窗口后，只要仍在有 ROS 2 窗口的画布上，输入源就可继续工作。切换画布、进入编辑或打开命令面板会先复位输入，手柄需要回中。在 Bash 或输入框中打字会交给当前编辑器。浏览器失焦、页面隐藏或手动驾驶连接中断时会停止手动运动，服务端速度指令超时为 450 ms。
-
-手柄接在访问网页的 PC 上。按一次手柄按键激活设备，输入调试页可观察摇杆、十字键、按钮和模拟扳机。首版运动控制采用浏览器的 standard 映射。物理手柄兼容性取决于浏览器、驱动和设备映射。[浏览器 Gamepad API](https://developer.mozilla.org/en-US/docs/Web/API/Gamepad_API/Using_the_Gamepad_API)
-
-## 前视视频
-
-相机右上角可以选 **自动**、**局域网** 或 **广域网**。下表给出仓库仿真器的 H.264 编码设置。相机右下角显示当前编解码格式、实际档位、解码分辨率、画布呈现帧率、接收的视频负载码率和估计延迟。实机接入时，分辨率和帧率取决于相机源和接收链路。
-
-| 档位 | 原生图像 | 目标帧率 | 目标码率 |
-| --- | --- | ---: | ---: |
-| 局域网 LAN | 1920 × 1080 | 60 fps | 12 Mb/s |
-| 广域网 WAN | 960 × 540 | 30 fps | 1.5 Mb/s |
-
-自动模式首次通过私有 IPv4 地址访问时从局域网档开始，通过本机回环地址访问时从广域网档开始。随后根据首帧等待时间、视频连接的往返时延和实际呈现帧率升降档。手选档位会记录在当前浏览器中。可以用 `?video=lan`、`?video=wan` 或 `?video=auto` 指定本次打开页面的初始设置。广域网档也会减少同页点云和栅格的数据量。
-
-从 0.1.1 起，点云和代价图按订阅协商二进制格式。新浏览器省去逐点 JSON 编解码，保留原精度。旧客户端可继续请求 JSON。
-
-浏览器用 WebCodecs 解码 H.264。每个可见相机窗有独立的视频 WebSocket。冻结会保留最后一帧并关闭该连接，恢复时重新接收。折叠窗口、切走工作站画布或将浏览器标签页移入后台也会停止该视图的接收和解码。控制、终端和地图使用另一条连接。浏览器缺少 H.264 解码能力时自动切换至二进制 JPEG，也可以用 `?videoCodec=jpeg` 单独检查兼容流。
-
-延迟从 ROS 相机消息的采集时间戳算至浏览器提交画布。页面定期通过视频连接与网关对时，鼠标悬停在延迟值上可以查看校准使用的往返时延。实机相机时间戳须与网关处于同一时间基准。这个数值覆盖采集、编码、传输、解码和等待绘制，显示面板扫描输出需要另外测量。FRP 转发和专用直连浏览器的启动方式见[部署说明](scripts/DEPLOY.md)。
-
-## ROS 数据与坐标
-
-| 功能 | 默认话题 | ROS 2 消息 |
-| --- | --- | --- |
-| 激光扫描 | `/lidar/points` | sensor_msgs/PointCloud2 |
-| 全局累计点云 | `/map/points` | sensor_msgs/PointCloud2 |
-| 全局、局部代价 | `/global_costmap/costmap`、`/local_costmap/costmap` | nav_msgs/OccupancyGrid |
-| 前视 H.264 | `/camera/front/h264`、`/camera/front/h264/wan` | sensor_msgs/CompressedImage，每条消息一个 Annex B 访问单元 |
-| 前视兼容图像 | `/camera/front/image_raw/compressed` | sensor_msgs/CompressedImage，JPEG 或 PNG |
-| GNSS | `/fix` | sensor_msgs/NavSatFix |
-| 位置和速度反馈 | `/odom` | nav_msgs/Odometry |
-| 手动速度 | `/cmd_vel` | geometry_msgs/Twist |
-| 导航目标 | `/goal_pose` | geometry_msgs/PoseStamped |
-
-仿真域为 72。所有传感数据来自同一个仓库模型。扫描点按仿真位姿变换到 `map`，经体素去重后逐步累积。全局与局部代价图共享障碍物和膨胀代价，局部图随机器人移动。仿真 GNSS 使用局部东、北方向换算到经纬度，相机由同一位姿进行透视渲染。点击点云或代价地图的准星再点地面，可发布 `map` 坐标系目标。仿真器使用栅格搜索绕开货架，运动中收到手动速度或停止指令会退出自动导航。
-
-### 从实际雷达建立全局点云图
-
-机器人已有定位或里程计时，可以启动[体素建图节点](server/mapper.py)。它读取点云时间戳对应的 TF，将扫描投影到固定坐标系并累计。可使用已有 SLAM 节点提供的地图或 TF。下面的命令适用于已载入 ROS 环境、已设置机器人域号且有 `map ← 雷达坐标系` 变换的主机。
-
-```bash
-cd ~/fielddeck
-/usr/bin/python3 server/mapper.py --ros-args -p fixed_frame:=map \
-    -p voxel_size:=0.16 -r /lidar/points:=/velodyne_points
-```
-
-输出为 `/map/points`。体素边长默认 0.16 m，最多保留 120,000 个体素。每帧等待 TF 的时间上限为 0.45 s，超时会跳过该帧并记录提示。建图依赖外部位姿估计，定位精度会直接影响累计点云。默认仿真器已在发布累计地图，演示中测试独立建图节点时应重映射其输出话题。
-
 ## 模块与扩展
 
-- [网关](server/bridge.py)负责 TLS、身份检查和连接，[服务端内核](server/kernel.py)分发经过授权的操作。[前端宿主](web/plugin-host.js)、[命令表](web/commands.js)和[输入路由](web/input-router.js)不依赖任何特定业务窗口。
-- [ROS 2 插件](server/plugins/ros2/__init__.py)接入[话题适配](server/plugins/ros2/ros_data.py)、[二进制视频](server/plugins/ros2/media.py)与[前端视图](web/plugins/ros2/index.js)。[仓库仿真器](server/sim.py)作为独立 ROS 2 节点运行。
-- [操作与发布](scripts/DEPLOY.md)列出插件选择、服务白名单、账号管理、环境要求与隔离测试。开发新插件时按[插件 API 2](docs/plugins.md)分别注册清单、后端能力、跨插件主题与窗口，避免将业务逻辑添加到工作台入口。
+- [网关](server/bridge.py)负责 TLS、身份检查和连接，[服务端内核](server/kernel.py)分发经过授权的操作，[插件清单与加载器](server/manifest.py)负责内置与外部插件发现、依赖排序与外部依赖只读检测。[前端宿主](web/plugin-host.js)、[命令表](web/commands.js)和[输入路由](web/input-router.js)不依赖任何特定业务窗口。
+- 业务与领域插件（如 `fielddeck-plugin-ros2`、`fielddeck-plugin-mc`）通过 `FIELDDECK_PLUGIN_DIRS` / `~/.config/fielddeck/plugin-dirs` 挂载，并可通过 `~/.config/fielddeck/pre-start.sh` 准备运行时环境。
+- [操作与发布](scripts/DEPLOY.md)列出插件选择、外部插件挂载、服务白名单、账号管理、环境要求与隔离测试。开发新插件时按[插件 API 2](docs/plugins.md)分别注册清单、后端能力、跨插件主题与窗口，避免将业务逻辑添加到工作台入口。
+
+## 许可证
+
+本项目基于 [MIT License](LICENSE) 开源。
