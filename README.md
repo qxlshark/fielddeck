@@ -2,6 +2,28 @@
 
 从局域网浏览器打开 `https://<host>:8765/`（示例 `https://device.local:8765/`）。在同一页组合多台主机的设备监控、服务、项目文件（含同机复制、跨窗格拖拽与递归文件夹上传）、终端以及外部领域插件视图。0.3.0 在 0.2.0 单机测试版基础上交付 **插件 API 2**、**多主机目录（`hosts.json`）**、**Layer 1 零安装 OpenSSH/SFTP 传输层**、**Layer 2 按需无头远端工作进程（`fielddeck remote-server`）** 以及 **多链路端点选择器（`api.linkSelector` + `hosts.reportLink`）**。参考[部署说明](scripts/DEPLOY.md)、[TLS 与自签证书指南](docs/tls-guide.md)、[插件接口与最小示例](docs/plugins.md)、[版本路线](docs/roadmap.md)和[多主机组网规划](docs/networking.md)。
 
+## 画廊 / Gallery
+
+![Fielddeck Visual Gallery](gallery/showcase.png)
+
+<details>
+<summary>查看全部 10 张全分辨率原图（4:3 / 16:9 / 21:9 / 32:9 / 9:16 · 深浅双色）</summary>
+
+| 编号 | 比例 | 主题 | 场景说明 | 原图 |
+| --- | --- | --- | --- | --- |
+| **a** | 4:3 | 深色 | 系统运维总览（设备概述、htop 进程监控、网络吞吐曲线与 systemd 实时日志） | [a-dark-4x3-system-ops.png](gallery/a-dark-4x3-system-ops.png) |
+| **b** | 21:9 | 浅色 | 代码编辑与终端调试（CodeMirror 6、GNU GDB-TUI 源码断点视图与服务管理） | [b-light-21x9-dev-gdb-tui.png](gallery/b-light-21x9-dev-gdb-tui.png) |
+| **c** | 16:9 | 深色 | 浮动窗口置顶层叠（Pin）与按住 Shift 触发的五区拆分/互换停靠辅助覆盖层 | [c-dark-16x9-floating-shift-dock.png](gallery/c-dark-16x9-floating-shift-dock.png) |
+| **d** | 4:3 | 浅色 | 双窗格文件管理（栅格图片在线预览、CodeMirror 6 编辑、共享剪贴板与跨窗格拖放提示） | [d-light-4x3-files-preview-dnd.png](gallery/d-light-4x3-files-preview-dnd.png) |
+| **e** | 32:9 | 深色 | 跨 `@edge-node-01` / `@compute-rack-02` / `@rover-sim-03` 三主机全景运维画布 | [e-dark-32x9-multihost-panoramic.png](gallery/e-dark-32x9-multihost-panoramic.png) |
+| **f** | 9:16 | 深色 | 副屏竖屏调试栈（GDB-TUI 断点堆栈 + CodeMirror 6 源码 + 紧凑 htop） | [f-dark-9x16-portrait-debug.png](gallery/f-dark-9x16-portrait-debug.png) |
+| **g** | 16:9 | 浅色 | 展开左侧工作站导航与画布列表，叠加 `Ctrl+Shift+P` 命令面板快捷搜索 | [g-light-16x9-palette-sidebar.png](gallery/g-light-16x9-palette-sidebar.png) |
+| **h** | 4:3 | 深色 | 双独立 PTY 终端 TUI 套件（GDB-TUI 源码断点调试 + lazygit 分栏差异视图） | [h-dark-4x3-terminal-tui-suite.png](gallery/h-dark-4x3-terminal-tui-suite.png) |
+| **i** | 16:9 | 深色 | 外部插件 `fielddeck-plugin-ros2` 联调视图（三维点云、前视相机流、全局代价图与遥控） | [i-dark-16x9-plugin-ros2.png](gallery/i-dark-16x9-plugin-ros2.png) |
+| **j** | 16:9 | 深色 | 外部插件 `fielddeck-plugin-mc` 联调视图（多实例管理、配置编辑与双共享控制台） | [j-dark-16x9-plugin-mc.png](gallery/j-dark-16x9-plugin-mc.png) |
+
+</details>
+
 ## 首次登录
 
 在具有目标主机 SSH 权限的 PC 终端执行以下命令，第一条用于核对当前自签证书的 SHA-256 指纹，第二条只在初始化后、首次改密前可用。
