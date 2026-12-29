@@ -149,7 +149,108 @@ def test_preset_validation():
         {'key': 'dup', 'title': 'Two', 'tree': {'type': 'htop'}},
     ]), 'duplicate preset key')
 
-    print('PASS: presets.json strict validation (schema, bounds, depth, leaves, hostId, params, duplicates)')
+    # Container nodes in tree and floats (including empty & nested "套娃")
+    container_preset = validate_preset({
+        'key': 'container_ops',
+        'title': '容器布局',
+        'icon': 'container',
+        'order': 15,
+        'tree': {
+            'axis': 'x',
+            'ratio': 0.6,
+            'a': {
+                'type': 'container',
+                'title': '  外层容器  ',
+                'child': {
+                    'type': 'container',
+                    'title': '子容器',
+                    'child': {
+                        'axis': 'y',
+                        'ratio': 0.5,
+                        'a': {'type': 'htop', 'hostId': 'edge-01'},
+                        'b': {'type': 'files', 'params': {'path': '/'}},
+                    },
+                },
+            },
+            'b': {'type': 'container', 'child': None, 'folded': False},
+        },
+        'floats': [
+            {
+                'type': 'container',
+                'title': '浮动容器组',
+                'x': 24,
+                'y': 32,
+                'w': 480,
+                'h': 320,
+                'pinned': True,
+                'child': {'type': 'terminal', 'hostId': 'edge-02'},
+            },
+            {
+                'type': 'container',
+                'x': 60,
+                'y': 60,
+                'w': 300,
+                'h': 200,
+            },
+        ],
+    })
+    assert container_preset['tree']['a']['type'] == 'container'
+    assert container_preset['tree']['a']['title'] == '外层容器'
+    assert container_preset['tree']['a']['child']['title'] == '子容器'
+    assert container_preset['tree']['b']['child'] is None
+    assert container_preset['floats'][0]['title'] == '浮动容器组'
+    assert container_preset['floats'][0]['child']['hostId'] == 'edge-02'
+    assert container_preset['floats'][1]['child'] is None
+
+    # Invalid container cases rejected
+    assert_raises_value_error(
+        lambda: validate_preset({'key': 'c1', 'title': 'A', 'tree': {'type': 'container', 'hostId': 'edge-01'}}),
+        'container with hostId',
+    )
+    assert_raises_value_error(
+        lambda: validate_preset({'key': 'c2', 'title': 'A', 'tree': {'type': 'container', 'params': {'a': 1}}}),
+        'container with params',
+    )
+    assert_raises_value_error(
+        lambda: validate_preset({'key': 'c3', 'title': 'A', 'tree': {'type': 'container', 'title': 'bad\x00title'}}),
+        'container title control char',
+    )
+    assert_raises_value_error(
+        lambda: validate_preset({'key': 'c4', 'title': 'A', 'tree': {'type': 'container', 'title': 'x' * 65}}),
+        'container title > 64 chars',
+    )
+    assert_raises_value_error(
+        lambda: validate_preset({'key': 'c5', 'title': 'A', 'tree': {'type': 'container', 'child': 'bad'}}),
+        'container non-object child',
+    )
+    assert_raises_value_error(
+        lambda: validate_preset({'key': 'c6', 'title': 'A', 'tree': None, 'floats': [{'type': 'container', 'x': 0, 'y': 0, 'w': 300, 'h': 200, 'hostId': 'edge-01'}]}),
+        'float container with hostId',
+    )
+
+    # Nested containers exceeding MAX_DEPTH (>20) rejected in both tree and floats
+    deep_c = {'type': 'files'}
+    for _ in range(21):
+        deep_c = {'type': 'container', 'child': deep_c}
+    assert_raises_value_error(
+        lambda: validate_preset({'key': 'deep_c', 'title': 'DeepC', 'tree': deep_c}),
+        'container depth > 20 in tree',
+    )
+    deep_fc = {'type': 'files'}
+    for _ in range(20):
+        deep_fc = {'type': 'container', 'child': deep_fc}
+    assert_raises_value_error(
+        lambda: validate_preset({'key': 'deep_fc', 'title': 'DeepFC', 'tree': None, 'floats': [{'type': 'container', 'x': 0, 'y': 0, 'w': 300, 'h': 200, 'child': deep_fc}]}),
+        'container depth > 20 in float',
+    )
+
+    # Containers count toward MAX_LEAVES (24)
+    assert_raises_value_error(
+        lambda: validate_preset({'key': 'c25', 'title': 'C25', 'tree': {'type': 'container', 'child': build_leaves(24)}}),
+        '1 container + 24 leaves = 25 > 24',
+    )
+
+    print('PASS: presets.json strict validation (schema, bounds, depth, leaves, hostId, params, duplicates, containers)')
 
 
 async def test_live_gateway(folder: pathlib.Path, pwd: str):

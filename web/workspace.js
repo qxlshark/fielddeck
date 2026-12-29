@@ -1,9 +1,12 @@
-import {leaf,split,presets,leaves,visibleNodes,valid,validFloat,loadLayout,unpackPreset} from './model.js';
+import {leaf,container,split,isContainer,presets,leaves,allPanes,visibleNodes,valid,validFloat,loadLayout,unpackPreset} from './model.js';
 
 const storageKey='fielddeck.workspace.v2';
 const id=prefix=>prefix+crypto.randomUUID();
 export function canvasLeaves(c) {
-  return [...(c?.tree?leaves(c.tree):[]),...(Array.isArray(c?.floats)?c.floats:[])];
+  return [...(c?.tree?leaves(c.tree):[]),...(Array.isArray(c?.floats)?c.floats.flatMap(leaves):[])];
+}
+export function canvasPanes(c) {
+  return [...(c?.tree?allPanes(c.tree):[]),...(Array.isArray(c?.floats)?c.floats.flatMap(allPanes):[])];
 }
 export function makeCanvas(name,tree=leaf(),icon='overview',floats=[]) {
   const first=tree?visibleNodes(tree)[0]?.id:floats[0]?.id||null;
@@ -17,14 +20,29 @@ export function copyCanvas(source,name) {
   const ids=new Map();
   function copy(n) {
     if(!n)return null;
-    const next=n.axis?split(n.axis,n.ratio,copy(n.a),copy(n.b)):leaf(n.type,n.hostId);
-    next.folded=n.folded;
+    let next;
+    if(n.axis){
+      next=split(n.axis,n.ratio,copy(n.a),copy(n.b));
+    }else if(isContainer(n)){
+      next=container(copy(n.child),n.title);
+    }else{
+      next=leaf(n.type,n.hostId);
+    }
+    next.folded=!!n.folded;
     if(n.params)next.params=structuredClone(n.params);
     ids.set(n.id,next.id);return next;
   }
   const floats=(source.floats||[]).map(f=>{
     const next={...f,id:'p'+crypto.randomUUID().slice(0,12)};
-    if(f.params)next.params=structuredClone(f.params);
+    if(isContainer(f)){
+      next.child=copy(f.child);
+      if(f.title)next.title=f.title;
+      else delete next.title;
+      delete next.hostId;
+      delete next.params;
+    }else if(f.params){
+      next.params=structuredClone(f.params);
+    }
     ids.set(f.id,next.id);return next;
   });
   const c=makeCanvas(name,copy(source.tree),source.icon,floats);
@@ -70,7 +88,7 @@ function discover(state) {
     const normalizedName=title.normalize('NFKC').toLowerCase();
     if(names.has(normalizedName))continue;
     const {tree,floats}=unpackPreset(build());
-    const builtLeaves=[...(tree?leaves(tree):[]),...floats];
+    const builtLeaves=[...(tree?leaves(tree):[]),...floats.flatMap(leaves)];
     if(!state.knownPresets&&!build?.fromConfig&&builtLeaves.length&&builtLeaves.every(n=>oldTypes.has(n.type)))continue;
     names.add(normalizedName);
     state.tabs[0].canvases.push(makeCanvas(title,tree,icon,floats));
@@ -97,6 +115,9 @@ function upgrade(state){
   // Pre-plugin releases used a dedicated field for the selected workspace path.
   for(const tab of state.tabs)for(const canvas of tab.canvases){
     if(!Array.isArray(canvas.floats))canvas.floats=[];
+    for(const node of canvasPanes(canvas)){
+      if(isContainer(node)&&node.child===undefined)node.child=null;
+    }
     for(const node of canvasLeaves(canvas)){
       if(!node.fileTarget)continue;
       node.params??=node.fileTarget;

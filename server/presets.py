@@ -20,7 +20,9 @@ MAX_PARAMS_DEPTH = 12
 PRESET_KEYS = frozenset({'key', 'title', 'icon', 'order', 'tree', 'floats'})
 SPLIT_KEYS = frozenset({'axis', 'ratio', 'a', 'b', 'folded'})
 LEAF_KEYS = frozenset({'type', 'params', 'hostId', 'folded'})
+CONTAINER_KEYS = frozenset({'type', 'title', 'child', 'folded'})
 FLOAT_KEYS = frozenset({'type', 'x', 'y', 'w', 'h', 'pinned', 'folded', 'params', 'hostId'})
+FLOAT_CONTAINER_KEYS = frozenset({'type', 'title', 'child', 'x', 'y', 'w', 'h', 'pinned', 'folded'})
 
 
 def _has_control_chars(value: str) -> bool:
@@ -67,6 +69,15 @@ def _validate_host_id(raw, field_name: str) -> str:
     return raw
 
 
+def _validate_container_title(raw, field_name: str) -> str | None:
+    if not isinstance(raw, str) or _has_control_chars(raw):
+        raise ValueError(f'Invalid {field_name}')
+    cleaned = raw.strip()
+    if len(cleaned) > 64:
+        raise ValueError(f'{field_name} must be at most 64 characters')
+    return cleaned or None
+
+
 def _validate_tree(node, depth: int, leaf_counter: list[int]) -> dict:
     if depth > MAX_DEPTH:
         raise ValueError(f'Preset tree exceeds maximum depth ({MAX_DEPTH})')
@@ -97,10 +108,30 @@ def _validate_tree(node, depth: int, leaf_counter: list[int]) -> dict:
             cleaned['folded'] = node['folded']
         return cleaned
 
+    pane_type = node.get('type')
+    if pane_type == 'container':
+        unknown = set(node) - CONTAINER_KEYS
+        if unknown:
+            raise ValueError(f'Unknown container node fields: {sorted(unknown)}')
+        leaf_counter[0] += 1
+        if leaf_counter[0] > MAX_LEAVES:
+            raise ValueError(f'Preset exceeds maximum leaf count ({MAX_LEAVES})')
+        cleaned = {'type': 'container'}
+        if 'title' in node and node['title'] is not None:
+            title = _validate_container_title(node['title'], 'container.title')
+            if title is not None:
+                cleaned['title'] = title
+        if 'folded' in node and node['folded'] is not None:
+            if not isinstance(node['folded'], bool):
+                raise ValueError('Container node folded must be a boolean')
+            cleaned['folded'] = node['folded']
+        raw_child = node.get('child', None)
+        cleaned['child'] = _validate_tree(raw_child, depth + 1, leaf_counter) if raw_child is not None else None
+        return cleaned
+
     unknown = set(node) - LEAF_KEYS
     if unknown:
         raise ValueError(f'Unknown leaf node fields: {sorted(unknown)}')
-    pane_type = node.get('type')
     if not isinstance(pane_type, str) or not PANE_TYPE_RE.fullmatch(pane_type):
         raise ValueError(f'Invalid leaf pane type: {pane_type!r}')
     leaf_counter[0] += 1
@@ -126,10 +157,12 @@ def _validate_floats(raw, leaf_counter: list[int]) -> list[dict]:
     for idx, item in enumerate(raw):
         if not isinstance(item, dict):
             raise ValueError(f'Float entry #{idx} must be an object')
-        unknown = set(item) - FLOAT_KEYS
+        pane_type = item.get('type')
+        is_container = pane_type == 'container'
+        allowed_keys = FLOAT_CONTAINER_KEYS if is_container else FLOAT_KEYS
+        unknown = set(item) - allowed_keys
         if unknown:
             raise ValueError(f'Unknown float fields on entry #{idx}: {sorted(unknown)}')
-        pane_type = item.get('type')
         if not isinstance(pane_type, str) or not PANE_TYPE_RE.fullmatch(pane_type):
             raise ValueError(f'Invalid float pane type: {pane_type!r}')
         leaf_counter[0] += 1
@@ -151,10 +184,18 @@ def _validate_floats(raw, leaf_counter: list[int]) -> list[dict]:
                 if not isinstance(item[flag], bool):
                     raise ValueError(f'Float entry #{idx} field {flag!r} must be a boolean')
                 cleaned[flag] = item[flag]
-        if 'hostId' in item and item['hostId'] is not None:
-            cleaned['hostId'] = _validate_host_id(item['hostId'], f'floats[{idx}].hostId')
-        if 'params' in item and item['params'] is not None:
-            cleaned['params'] = _validate_params(item['params'], f'floats[{idx}].params')
+        if is_container:
+            if 'title' in item and item['title'] is not None:
+                title = _validate_container_title(item['title'], f'floats[{idx}].title')
+                if title is not None:
+                    cleaned['title'] = title
+            raw_child = item.get('child', None)
+            cleaned['child'] = _validate_tree(raw_child, 1, leaf_counter) if raw_child is not None else None
+        else:
+            if 'hostId' in item and item['hostId'] is not None:
+                cleaned['hostId'] = _validate_host_id(item['hostId'], f'floats[{idx}].hostId')
+            if 'params' in item and item['params'] is not None:
+                cleaned['params'] = _validate_params(item['params'], f'floats[{idx}].params')
         result.append(cleaned)
     return result
 

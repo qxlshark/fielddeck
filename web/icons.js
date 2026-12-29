@@ -30,6 +30,8 @@ const paths = {
   pulse:'<path d="M2 12h5l3-7 4 14 3-7h5"/>',menu:'<path d="M3 6h18M3 12h18M3 18h18"/>',
   arrow:'<path d="M4 12h16m-6-6 6 6-6 6"/>',plug:'<path d="m8 4 2 3m4-7 2 3M6 10l9-6 3 4-9 7zm5 4-2 4-5 3"/>',
   empty:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 12h8m-4-4v8"/>',
+  container:'<rect x="2.5" y="3.5" width="19" height="17" rx="2"/><path d="M2.5 8.5h19"/><rect x="5.5" y="11" width="5.5" height="6.5" rx="1"/><rect x="13" y="11" width="5.5" height="6.5" rx="1"/>',
+  ungroup:'<rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/><path d="M14 5h4v4M10 19H6v-4"/>',
   pin:'<path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>',
   float:'<rect x="3" y="5" width="14" height="12" rx="2"/><path d="M7 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-2"/>'
 };

@@ -1,4 +1,4 @@
-import {types,presets,leaf,split,valid,validFloat,validHostId} from './model.js';
+import {types,presets,leaf,container,split,valid,validFloat,validHostId,validContainerTitle} from './model.js';
 import {commands} from './commands.js';
 import {icon} from './icons.js';
 import {inputRouter} from './input-router.js';
@@ -14,6 +14,11 @@ function materializeTree(node){
     const s=split(node.axis,node.ratio,materializeTree(node.a),materializeTree(node.b));
     if(node.folded)s.folded=true;
     return s;
+  }
+  if(node.type==='container'){
+    const c=container(node.child?materializeTree(node.child):null,node.title);
+    if(node.folded)c.folded=true;
+    return c;
   }
   const l=leaf(node.type,node.hostId);
   if(node.folded)l.folded=true;
@@ -31,6 +36,16 @@ function materializeFloats(list){
       folded:!!f.folded,
       z:idx+1
     };
+    if(f.type==='container'){
+      if(f.hostId!==undefined)throw Error('容器不支持 hostId');
+      if(f.title!==undefined&&f.title!==null){
+        if(!validContainerTitle(f.title))throw Error('无效的容器标题');
+        const clean=f.title.trim();
+        if(clean)win.title=clean;
+      }
+      win.child=f.child?materializeTree(f.child):null;
+      return win;
+    }
     if(f.hostId!==undefined&&f.hostId!=='local'){
       if(!validHostId(f.hostId))throw Error('无效的主机标识 '+f.hostId);
       win.hostId=f.hostId;
@@ -141,12 +156,12 @@ export function pluginHost(boot,services){
     const api=Object.freeze({
       id,version:boot.apiVersion,user:boot.user,hostId:boot.hostId,hostname:boot.hostname,
       manifest:boot.pluginMeta?.[id]||null,
-      ...services,hosts:listHosts,host:getHost,activeHost,setPaneHost,can,leaf,split,icon,emit,
+      ...services,hosts:listHosts,host:getHost,activeHost,setPaneHost,can,leaf,container,split,icon,emit,
       extension:()=>services.extension(id),
       hasPane:type=>panes.has(type),
       pane(def){
         if(!can(def.permission))return;
-        if(!def.title||typeof def.mount!=='function'||def.type==='empty')throw Error('缺少窗口标题或挂载函数');
+        if(!def.title||typeof def.mount!=='function'||def.type==='empty'||def.type==='container')throw Error('缺少窗口标题或挂载函数');
         const item={...def,plugin:id};
         register(panes,def.type,item);
         types[def.type]=[def.title,def.icon||'overview',typeof def.topic==='string'?def.topic:'',def.description||''];

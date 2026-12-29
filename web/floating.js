@@ -1,7 +1,10 @@
+import {isContainer, containsNode} from './model.js';
+
 const MIN_W = 240;
 const MIN_H = 140;
 const DRAG_THRESHOLD = 4;
 const DETACH_THRESHOLD = 8;
+export const CONTAINER_HOVER_MS = 1000;
 
 const ZONE_LABELS = {
   left: '向左拆分',
@@ -10,7 +13,21 @@ const ZONE_LABELS = {
   bottom: '向下拆分',
   center: '互换窗口内容',
   canvas: '停靠到画布',
+  into: '放入容器',
 };
+
+const CONTAINER_ZONE_LABELS = {
+  left: '向左拆分（容器）',
+  right: '向右拆分（容器）',
+  top: '向上拆分（容器）',
+  bottom: '向下拆分（容器）',
+  center: '与容器互换',
+  into: '放入容器',
+};
+
+function pointInRect(x, y, rect) {
+  return !!(rect && rect.width > 0 && rect.height > 0 && x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom);
+}
 
 export function computeZMap(floats) {
   const unpinned = floats.filter(f => !f.pinned).sort((a, b) => (a.z || 0) - (b.z || 0));
@@ -68,7 +85,214 @@ export function computeZone(clientX, clientY, rect) {
   return dy < 0 ? 'top' : 'bottom';
 }
 
-function renderDockOverlay(overlayEl, rect, zone) {
+export function hitTestSubtree(node, {
+  x, y, draggedNode, outerLockId, inParentTree, getRect, getHeadRect, getBodyRect,
+}) {
+  if (!node) return null;
+  if (draggedNode && containsNode(draggedNode, node.id)) return null;
+
+  if (node.axis) {
+    if (node.folded) return null;
+    return hitTestSubtree(node.a, { x, y, draggedNode, outerLockId, inParentTree, getRect, getHeadRect, getBodyRect })
+      || hitTestSubtree(node.b, { x, y, draggedNode, outerLockId, inParentTree, getRect, getHeadRect, getBodyRect });
+  }
+
+  const rect = getRect?.(node.id);
+  if (!pointInRect(x, y, rect)) return null;
+
+  if (isContainer(node)) {
+    if (outerLockId === node.id && inParentTree) {
+      const zone = computeZone(x, y, rect);
+      return {
+        targetId: node.id,
+        rect,
+        zone,
+        targetIsContainer: true,
+        outerLocked: true,
+        hoverHeaderId: null,
+      };
+    }
+
+    const headRect = getHeadRect?.(node.id);
+    const onOwnHead = !!(inParentTree && pointInRect(x, y, headRect));
+
+    if (node.folded) {
+      if (!inParentTree) return null;
+      const zone = computeZone(x, y, rect);
+      return {
+        targetId: node.id,
+        rect,
+        zone,
+        targetIsContainer: true,
+        outerLocked: false,
+        hoverHeaderId: null,
+      };
+    }
+
+    if (!node.child) {
+      const bodyRect = getBodyRect?.(node.id);
+      const overlayRect = (bodyRect && bodyRect.width > 0 && bodyRect.height > 0) ? bodyRect : rect;
+      return {
+        targetId: node.id,
+        rect: overlayRect,
+        zone: 'into',
+        targetIsContainer: true,
+        outerLocked: false,
+        hoverHeaderId: onOwnHead ? node.id : null,
+      };
+    }
+
+    const inner = hitTestSubtree(node.child, {
+      x, y, draggedNode, outerLockId, inParentTree: true, getRect, getHeadRect, getBodyRect,
+    });
+    if (inner) return inner;
+
+    return {
+      targetId: null,
+      rect: null,
+      zone: null,
+      targetIsContainer: false,
+      outerLocked: false,
+      hoverHeaderId: onOwnHead ? node.id : null,
+    };
+  }
+
+  if (!inParentTree) return null;
+  const zone = computeZone(x, y, rect);
+  return {
+    targetId: node.id,
+    rect,
+    zone,
+    targetIsContainer: false,
+    outerLocked: false,
+    hoverHeaderId: null,
+  };
+}
+
+export function resolveDockTarget({
+  x, y, draggedNode, tree, floats = [], outerLockId = null,
+  getRect, getHeadRect, getBodyRect, getCanvasRect,
+}) {
+  const zMap = computeZMap(floats);
+  const sortedFloats = [...floats].sort((a, b) => (zMap.get(b.id) || 0) - (zMap.get(a.id) || 0));
+
+  for (const f of sortedFloats) {
+    if (draggedNode && containsNode(draggedNode, f.id)) continue;
+    if (!isContainer(f) || f.folded) continue;
+    const hit = hitTestSubtree(f, {
+      x, y, draggedNode, outerLockId, inParentTree: false, getRect, getHeadRect, getBodyRect,
+    });
+    if (hit) return hit;
+  }
+
+  if (tree) {
+    return hitTestSubtree(tree, {
+      x, y, draggedNode, outerLockId, inParentTree: true, getRect, getHeadRect, getBodyRect,
+    });
+  }
+
+  const canvasRect = getCanvasRect?.();
+  if (pointInRect(x, y, canvasRect)) {
+    return {
+      targetId: null,
+      rect: canvasRect,
+      zone: 'canvas',
+      targetIsContainer: false,
+      outerLocked: false,
+      hoverHeaderId: null,
+    };
+  }
+
+  return null;
+}
+
+export function createContainerHoverController({
+  hoverMs = CONTAINER_HOVER_MS,
+  setTimer = setTimeout,
+  clearTimer = clearTimeout,
+  onStateChange,
+} = {}) {
+  let armingId = null;
+  let outerLockId = null;
+  let timer = null;
+  let lastArgs = null;
+  let lastHit = null;
+
+  function clearArming() {
+    if (timer !== null) {
+      clearTimer(timer);
+      timer = null;
+    }
+    armingId = null;
+  }
+
+  function reset() {
+    const hadState = armingId !== null || outerLockId !== null || lastHit !== null;
+    clearArming();
+    outerLockId = null;
+    lastArgs = null;
+    lastHit = null;
+    if (hadState) onStateChange?.({ armingId: null, outerLockId: null, hit: null });
+  }
+
+  function update(args) {
+    if (!args || !args.shift) {
+      reset();
+      return null;
+    }
+    lastArgs = args;
+    const { x, y, getRect } = args;
+
+    if (outerLockId && !pointInRect(x, y, getRect?.(outerLockId))) {
+      outerLockId = null;
+    }
+
+    let hit = resolveDockTarget({ ...args, outerLockId });
+
+    if (outerLockId && (!hit || hit.targetId !== outerLockId || !hit.outerLocked)) {
+      outerLockId = null;
+      if (!hit) hit = resolveDockTarget({ ...args, outerLockId: null });
+    }
+
+    if (outerLockId) {
+      clearArming();
+    } else if (hit?.hoverHeaderId) {
+      if (armingId !== hit.hoverHeaderId) {
+        clearArming();
+        const targetId = hit.hoverHeaderId;
+        armingId = targetId;
+        timer = setTimer(() => {
+          timer = null;
+          if (armingId !== targetId || !lastArgs?.shift) return;
+          armingId = null;
+          outerLockId = targetId;
+          const lockedHit = resolveDockTarget({ ...lastArgs, outerLockId });
+          if (!lockedHit || lockedHit.targetId !== outerLockId || !lockedHit.outerLocked) {
+            outerLockId = null;
+          }
+          lastHit = outerLockId ? lockedHit : resolveDockTarget({ ...lastArgs, outerLockId: null });
+          onStateChange?.({ armingId, outerLockId, hit: lastHit });
+        }, hoverMs);
+      }
+    } else {
+      clearArming();
+    }
+
+    lastHit = hit;
+    onStateChange?.({ armingId, outerLockId, hit });
+    return hit;
+  }
+
+  return {
+    update,
+    reset,
+    getState: () => ({ armingId, outerLockId, hit: lastHit }),
+  };
+}
+
+function renderDockOverlay(overlayEl, hit) {
+  const rect = hit?.rect;
+  const zone = hit?.zone;
   if (!rect || !zone) {
     overlayEl.hidden = true;
     overlayEl.replaceChildren();
@@ -80,11 +304,12 @@ function renderDockOverlay(overlayEl, rect, zone) {
   overlayEl.style.height = rect.height + 'px';
   overlayEl.hidden = false;
 
-  const badge = '<div class="dock-badge">' + (ZONE_LABELS[zone] || '') + '</div>';
-  if (zone === 'canvas') {
+  const label = (hit.targetIsContainer ? CONTAINER_ZONE_LABELS[zone] : ZONE_LABELS[zone]) || ZONE_LABELS[zone] || '';
+  const badge = '<div class="dock-badge">' + label + '</div>';
+  if (zone === 'canvas' || zone === 'into') {
     overlayEl.innerHTML =
       '<svg viewBox="0 0 100 100" preserveAspectRatio="none">' +
-      '<rect class="dock-zone active" x="0" y="0" width="100" height="100"/>' +
+      '<rect class="dock-zone active' + (zone === 'into' ? ' dock-into' : '') + '" x="0" y="0" width="100" height="100"/>' +
       '</svg>' + badge;
     return;
   }
@@ -112,40 +337,74 @@ export function createFloatingController({
   onPersist,
   onDragOut,
   onDock,
+  hoverMs = CONTAINER_HOVER_MS,
 }) {
   let activeDrag = null;
+  let armingHeadEl = null;
+  let lockedPaneEl = null;
 
-  function hitTestDock(clientX, clientY) {
-    const panes = canvasEl.querySelectorAll('.pane[data-pane]');
-    for (const el of panes) {
-      if (el.classList.contains('floating-pane')) continue;
-      const rect = el.getBoundingClientRect();
-      if (clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom) {
-        const zone = computeZone(clientX, clientY, rect);
-        if (zone) return { targetId: el.dataset.pane, rect, zone };
-      }
+  function syncHoverVisuals(armingId, outerLockId) {
+    const nextArmingHead = armingId ? getPaneEl(armingId)?.querySelector(':scope > .pane-head') || null : null;
+    if (armingHeadEl && armingHeadEl !== nextArmingHead) {
+      armingHeadEl.classList.remove('container-outer-arming');
+      armingHeadEl.style.removeProperty('--container-hover-ms');
     }
-    if (!getTree()) {
-      const rect = canvasEl.getBoundingClientRect();
-      if (clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom) {
-        return { targetId: null, rect, zone: 'canvas' };
-      }
+    if (nextArmingHead && nextArmingHead !== armingHeadEl) {
+      nextArmingHead.style.setProperty('--container-hover-ms', hoverMs + 'ms');
+      nextArmingHead.classList.add('container-outer-arming');
     }
-    return null;
+    armingHeadEl = nextArmingHead;
+
+    const nextLockedPane = outerLockId ? getPaneEl(outerLockId) || null : null;
+    if (lockedPaneEl && lockedPaneEl !== nextLockedPane) {
+      lockedPaneEl.classList.remove('container-outer-locked');
+    }
+    if (nextLockedPane && nextLockedPane !== lockedPaneEl) {
+      nextLockedPane.classList.add('container-outer-locked');
+    }
+    lockedPaneEl = nextLockedPane;
   }
+
+  const hoverCtrl = createContainerHoverController({
+    hoverMs,
+    onStateChange({ armingId, outerLockId, hit }) {
+      syncHoverVisuals(armingId, outerLockId);
+      if (activeDrag && activeDrag.started) {
+        activeDrag.dock = hit?.zone ? hit : null;
+        renderDockOverlay(overlayEl, activeDrag.dock);
+      } else {
+        renderDockOverlay(overlayEl, null);
+      }
+    },
+  });
+
+  const getRect = id => getPaneEl(id)?.getBoundingClientRect() || null;
+  const getHeadRect = id => getPaneEl(id)?.querySelector(':scope > .pane-head')?.getBoundingClientRect() || null;
+  const getBodyRect = id => getPaneEl(id)?.querySelector(':scope > .pane-body')?.getBoundingClientRect() || null;
+  const getCanvasRect = () => canvasEl.getBoundingClientRect();
 
   function updateDockPreview() {
     if (!activeDrag || !activeDrag.started) return;
-    const { el, shift, lastX, lastY } = activeDrag;
+    const { win, el, shift, lastX, lastY } = activeDrag;
     if (shift) {
-      const hit = hitTestDock(lastX, lastY);
-      activeDrag.dock = hit;
       el.classList.add('dock-preview');
-      renderDockOverlay(overlayEl, hit?.rect, hit?.zone);
+      hoverCtrl.update({
+        x: lastX,
+        y: lastY,
+        shift: true,
+        draggedNode: win,
+        tree: getTree(),
+        floats: getFloats(),
+        getRect,
+        getHeadRect,
+        getBodyRect,
+        getCanvasRect,
+      });
     } else {
       activeDrag.dock = null;
       el.classList.remove('dock-preview');
-      renderDockOverlay(overlayEl, null, null);
+      hoverCtrl.reset();
+      renderDockOverlay(overlayEl, null);
     }
   }
 
@@ -213,13 +472,15 @@ export function createFloatingController({
       const dock = drag.dock;
       activeDrag = null;
 
+      hoverCtrl.reset();
+      syncHoverVisuals(null, null);
       document.body.classList.remove('window-dragging');
       el.classList.remove('dragging', 'dock-preview');
       el.style.zIndex = prevZ;
-      renderDockOverlay(overlayEl, null, null);
+      renderDockOverlay(overlayEl, null);
 
       if (!wasStarted) return;
-      if (e?.type === 'pointerup' && drag.shift && dock) {
+      if (e?.type === 'pointerup' && drag.shift && dock && dock.zone && (dock.targetId || dock.zone === 'canvas')) {
         onDock(win.id, dock.targetId, dock.zone);
       } else {
         onPersist();
@@ -289,36 +550,7 @@ export function createFloatingController({
     window.addEventListener('pointercancel', finish, true);
   }
 
-  // Handle drag on floating pane headers and resize handles
-  layerEl.addEventListener('pointerdown', e => {
-    if (e.button !== 0) return;
-    const paneEl = e.target.closest('.floating-pane[data-pane]');
-    if (!paneEl) return;
-    const win = getFloats().find(f => f.id === paneEl.dataset.pane);
-    if (!win) return;
-
-    const handle = e.target.closest('.resize-handle[data-dir]');
-    if (handle) {
-      startFloatResize(win, paneEl, handle.dataset.dir, e);
-      return;
-    }
-
-    const head = e.target.closest('.pane-head');
-    if (head && !e.target.closest('button')) {
-      e.preventDefault();
-      onFocusFloat(win.id);
-      startFloatDrag(win, paneEl, e.clientX, e.clientY, e.shiftKey, false);
-    }
-  });
-
-  // Handle drag-out from docked canvas pane headers
-  canvasEl.addEventListener('pointerdown', e => {
-    if (e.button !== 0 || isZoomed()) return;
-    const head = e.target.closest('.pane-head');
-    if (!head || e.target.closest('button')) return;
-    const paneEl = head.closest('.pane[data-pane]');
-    if (!paneEl || paneEl.classList.contains('floating-pane')) return;
-
+  function startDetachGesture(paneEl, e) {
     const paneId = paneEl.dataset.pane;
     const startX = e.clientX;
     const startY = e.clientY;
@@ -344,11 +576,51 @@ export function createFloatingController({
     window.addEventListener('pointermove', onMove, true);
     window.addEventListener('pointerup', cleanup, true);
     window.addEventListener('pointercancel', cleanup, true);
+  }
+
+  // Handle drag on floating pane headers, child detach inside floating containers, and resize handles
+  layerEl.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    const floatEl = e.target.closest('.floating-pane[data-pane]');
+    if (!floatEl) return;
+    const win = getFloats().find(f => f.id === floatEl.dataset.pane);
+    if (!win) return;
+
+    const handle = e.target.closest('.resize-handle[data-dir]');
+    if (handle && handle.parentElement === floatEl) {
+      startFloatResize(win, floatEl, handle.dataset.dir, e);
+      return;
+    }
+
+    const head = e.target.closest('.pane-head');
+    if (!head || e.target.closest('button')) return;
+    const ownerPane = head.closest('.pane[data-pane]');
+    if (!ownerPane) return;
+
+    if (ownerPane === floatEl) {
+      e.preventDefault();
+      onFocusFloat(win.id);
+      startFloatDrag(win, floatEl, e.clientX, e.clientY, e.shiftKey, false);
+    } else {
+      // Child pane (or nested sub-container) inside a floating container -> drag out to detach!
+      onFocusFloat(ownerPane.dataset.pane);
+      startDetachGesture(ownerPane, e);
+    }
+  });
+
+  // Handle drag-out from docked canvas pane headers (leaves and containers alike)
+  canvasEl.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || isZoomed()) return;
+    const head = e.target.closest('.pane-head');
+    if (!head || e.target.closest('button')) return;
+    const paneEl = head.closest('.pane[data-pane]');
+    if (!paneEl || paneEl.classList.contains('floating-pane')) return;
+    startDetachGesture(paneEl, e);
   });
 
   return {
     ensureHandles(el) {
-      if (el.querySelector('.resize-handle')) return;
+      if (el.querySelector(':scope > .resize-handle')) return;
       for (const dir of ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']) {
         const h = document.createElement('div');
         h.className = 'resize-handle ' + dir;
@@ -357,7 +629,7 @@ export function createFloatingController({
       }
     },
     removeHandles(el) {
-      for (const h of el.querySelectorAll('.resize-handle')) h.remove();
+      for (const h of el.querySelectorAll(':scope > .resize-handle')) h.remove();
     },
   };
 }

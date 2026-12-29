@@ -13,7 +13,7 @@ globalThis.document = {
 };
 
 for (const k of Object.keys(presets)) delete presets[k];
-for (const k of Object.keys(types)) if (k !== 'empty') delete types[k];
+for (const k of Object.keys(types)) if (k !== 'empty' && k !== 'container') delete types[k];
 
 // 1. pluginHost loads boot.presets, overrides same-key plugin preset, sorts by order, and materializes fresh IDs
 {
@@ -196,3 +196,96 @@ console.log('PASS: pluginHost boot.presets loading, override, order sorting, fre
   assert.ok(unpacked.tree && unpacked.floats.length === 1);
 }
 console.log('PASS: workspace config preset discovery (existing & legacy) and openPreset tree/floats support');
+
+// 4. Container presets materialization (nested tree + floating containers) & reserved type guard
+{
+  for (const k of Object.keys(presets)) delete presets[k];
+  const notices = [];
+  const host = pluginHost({
+    apiVersion: 2,
+    hostname: 'test-box',
+    hostId: 'local',
+    user: {name: 'admin', role: 'admin'},
+    plugins: {},
+    pluginMeta: {},
+    presets: [
+      {
+        key: 'container_pack',
+        title: '容器工作台',
+        icon: 'container',
+        order: 10,
+        tree: {
+          type: 'container',
+          title: '主容器',
+          child: {
+            type: 'container',
+            title: '子容器',
+            child: {
+              axis: 'x',
+              ratio: 0.5,
+              a: {type: 'htop', hostId: 'edge-01'},
+              b: {type: 'files', params: {path: '/var'}},
+            },
+          },
+        },
+        floats: [
+          {
+            type: 'container',
+            title: '浮动容器',
+            x: 20,
+            y: 30,
+            w: 440,
+            h: 300,
+            pinned: true,
+            child: {type: 'terminal', hostId: 'edge-02'},
+          },
+          {
+            type: 'container',
+            x: 60,
+            y: 60,
+            w: 320,
+            h: 220,
+            child: null,
+          },
+        ],
+      },
+    ],
+  }, {
+    notify: msg => notices.push(msg),
+    extension: () => ({}),
+    paneType: () => 'empty',
+    isConnected: () => false,
+    openPane: () => 'p1',
+  });
+
+  await host.load();
+  assert.deepEqual(notices, []);
+  const m1 = presets.container_pack[2]();
+  const m2 = presets.container_pack[2]();
+  assert.equal(valid(m1.tree), true);
+  assert.equal(valid(m2.tree), true);
+  assert.equal(m1.floats.length, 2);
+  assert.equal(validFloat(m1.floats[0]), true);
+  assert.equal(validFloat(m1.floats[1]), true);
+  assert.equal(m1.tree.type, 'container');
+  assert.equal(m1.tree.title, '主容器');
+  assert.equal(m1.tree.child.type, 'container');
+  assert.equal(m1.tree.child.title, '子容器');
+  assert.notEqual(m1.tree.id, m2.tree.id);
+  assert.notEqual(m1.tree.child.id, m2.tree.child.id);
+  assert.notEqual(m1.floats[0].id, m2.floats[0].id);
+  assert.notEqual(m1.floats[0].child.id, m2.floats[0].child.id);
+  assert.equal(m1.floats[0].title, '浮动容器');
+  assert.equal(m1.floats[0].child.hostId, 'edge-02');
+  assert.equal(m1.floats[1].child, null);
+  assert.deepEqual(leaves(m1.tree).map(n => n.type), ['htop', 'files']);
+  assert.deepEqual(leaves(m1.floats[0]).map(n => n.type), ['terminal']);
+
+  // Plugins cannot override reserved 'container' built-in pane type
+  await host.install('rogue', api => {
+    api.pane({type: 'container', title: 'Hijack', mount() {}});
+  });
+  assert.ok(host.failures.includes('rogue'));
+  assert.equal(host.panes.has('container'), false);
+}
+console.log('PASS: container preset materialization (nested tree + floats) and reserved container type guard');
