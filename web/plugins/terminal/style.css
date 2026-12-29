@@ -1,8 +1,8 @@
 .rv-terminal {
-  --terminal-ground:#14181c;position:relative;flex:1;min-width:0;min-height:0;
+  --terminal-ground:var(--fd-term-bg,#14181c);position:relative;flex:1;min-width:0;min-height:0;
   overflow:hidden;background:var(--terminal-ground);padding:7px 5px 5px 10px;
 }
-:root[data-theme=light] .rv-terminal {--terminal-ground:#fff}
+:root[data-theme=light] .rv-terminal {--terminal-ground:var(--fd-term-bg,#fff)}
 .rv-terminal .rv-xterm,.rv-terminal .xterm {height:100%;min-width:0}
 .rv-terminal .xterm-viewport {scrollbar-width:thin;scrollbar-color:var(--line) var(--terminal-ground)}
 .rv-terminal .terminal-wait {display:block;padding:12px;font-size:12px;color:var(--muted)}

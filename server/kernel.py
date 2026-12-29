@@ -7,6 +7,7 @@ import importlib
 import importlib.util
 import json
 import logging
+import os
 from pathlib import Path
 import re
 import socket
@@ -26,6 +27,7 @@ from manifest import (
     resolve_load_order,
 )
 from presets import PresetRegistry
+from themes import ThemeRegistry, parse_theme_dirs
 
 PROJECT = Path(__file__).resolve().parents[1]
 BUILTIN_SERVER_PLUGINS = PROJECT / 'server' / 'plugins'
@@ -196,6 +198,19 @@ class Kernel:
             state_dir = getattr(args, 'state', None)
             if state_dir:
                 self.presets.load_file(Path(state_dir).parent / 'presets.json', optional=True)
+        self.themes = ThemeRegistry()
+        theme_dirs = list(getattr(args, 'theme_dirs', None) or ())
+        if getattr(args, 'theme_dir', None):
+            theme_dirs.extend(args.theme_dir)
+        if not theme_dirs and getattr(args, 'theme_dirs', None) is None:
+            theme_dirs.extend(parse_theme_dirs(os.environ.get('FIELDDECK_THEME_DIRS')))
+        state_dir = getattr(args, 'state', None)
+        if state_dir:
+            state_themes = Path(state_dir).parent / 'themes'
+            if state_themes.is_dir():
+                theme_dirs.append(state_themes)
+        if theme_dirs:
+            self.themes.discover(theme_dirs)
 
     def _load_setup(self, name, manifest):
         if manifest is not None and not manifest.source_dir.is_relative_to(BUILTIN_SERVER_PLUGINS.resolve()):
@@ -310,6 +325,7 @@ class Kernel:
             pluginMeta=plugin_meta,
             topics=self.allowed_topics(user),
             presets=self.presets.list_public(),
+            themes=self.themes.list_public(),
         )
 
     def metadata(self, user, *, health=False):

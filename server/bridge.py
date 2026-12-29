@@ -23,6 +23,7 @@ import identity
 from kernel import Kernel, Peer, PROJECT, RequestError
 from manifest import PLUGIN_ID, parse_plugin_dirs
 from plugins import DEFAULT_PLUGINS
+from themes import THEME_ID_RE, parse_theme_dirs
 
 STATIC = PROJECT / 'web'
 PUBLIC = frozenset({'/login.css', '/login.js'})
@@ -260,6 +261,29 @@ class Gateway:
             return error('文件不存在', 404)
         return web.FileResponse(target)
 
+    async def theme_asset(self, request):
+        theme_id = request.match_info['theme_id']
+        tail = request.match_info['tail']
+        if not THEME_ID_RE.fullmatch(theme_id):
+            return error('主题标识无效', 403)
+        raw_decoded = unquote(request.raw_path.split('?', 1)[0])
+        if '\x00' in tail or '\\' in tail or '\x00' in raw_decoded or '\\' in raw_decoded:
+            return error('路径无效', 403)
+        if any(seg == '..' for seg in raw_decoded.split('/')):
+            return error('路径无效', 403)
+        parts = PurePosixPath(tail).parts
+        if not parts or any(p in ('', '.', '..') or p.startswith('/') for p in parts):
+            return error('路径无效', 403)
+        try:
+            target = self.kernel.themes.resolve_asset(theme_id, tail)
+        except PermissionError:
+            return error('禁止访问此主题资源', 403)
+        except FileNotFoundError:
+            return error('主题资源不存在', 404)
+        except ValueError:
+            return error('主题资源无效或超过大小限制', 403)
+        return web.FileResponse(target)
+
     async def bootstrap(self, request):
         return web.json_response(self.kernel.bootstrap(request['identity']))
 
@@ -440,6 +464,7 @@ class Gateway:
             app.router.add_get(path,self.stream)
         app.router.add_get('/',self.index)
         app.router.add_get('/plugins/{plugin_id}/{tail:.+}',self.plugin_asset)
+        app.router.add_get('/themes/{theme_id}/{tail:.+}',self.theme_asset)
         app.router.add_static('/',STATIC,follow_symlinks=False)
         app.on_response_prepare.append(self.headers)
         app.on_startup.append(self.startup)
@@ -464,6 +489,7 @@ def main():
     parser.add_argument('--state',type=Path,default=default_state_dir())
     parser.add_argument('--plugins',default=os.environ.get('FIELDDECK_PLUGINS',DEFAULT_PLUGINS))
     parser.add_argument('--plugin-dir',action='append',default=[],type=Path)
+    parser.add_argument('--theme-dir',action='append',default=[],type=Path)
     parser.add_argument('--hosts',type=Path,default=Path(os.environ['FIELDDECK_HOSTS']) if os.environ.get('FIELDDECK_HOSTS') else None)
     parser.add_argument('--presets',type=Path,default=Path(os.environ['FIELDDECK_PRESETS']) if os.environ.get('FIELDDECK_PRESETS') else None)
     parser.add_argument('--mode',default=os.environ.get('FIELDDECK_MODE',os.environ.get('ROBOT_CONSOLE_MODE','simulation')))
@@ -481,6 +507,10 @@ def main():
         tls.load_cert_chain(args.cert,args.key)
     logging.basicConfig(level=logging.INFO)
     identity.configure(args.state)
+    default_themes = Path.home() / '.config/fielddeck/themes'
+    args.theme_dirs = [*parse_theme_dirs(os.environ.get('FIELDDECK_THEME_DIRS')), *args.theme_dir]
+    if default_themes.is_dir():
+        args.theme_dirs.append(default_themes)
     kernel = Kernel(args)
     extra_dirs = [*parse_plugin_dirs(os.environ.get('FIELDDECK_PLUGIN_DIRS')), *args.plugin_dir]
     plugin_names = list(filter(None, map(str.strip, args.plugins.split(','))))

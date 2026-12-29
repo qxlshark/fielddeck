@@ -7,7 +7,7 @@
 #auth-btn{max-width:144px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .account h3,.account p{margin:0 0 10px}.account p{font:12px var(--mono);color:var(--muted)}
 .account details,.account label{display:block;margin:16px 0}.account summary{cursor:pointer}
-.account input{display:block;margin-top:5px;width:100%;padding:7px;border:1px solid var(--line);background:var(--base);color:var(--title);border-radius:4px}
+.account input{display:block;margin-top:5px;width:100%;padding:7px;border:var(--fd-border-width) var(--fd-border-style) var(--line);background:var(--base);color:var(--title);border-radius:var(--fd-radius-control)}
 .account .logout{height:31px;padding:0 12px}.account .add-button{display:inline-flex}
 #dialog:has(.picker){width:min(690px,94vw)}.picker small{line-height:1.5}
 #toast{pointer-events:none}
@@ -15,13 +15,13 @@
 #dialog:has(.key-editor){width:min(620px,94vw)}
 #dialog-body:has(.key-editor){overflow:hidden;display:flex;flex-direction:column}
 .key-editor{display:flex;flex-direction:column;min-height:0;height:min(490px,58vh)}
-.key-editor .key-filter{width:100%;font:inherit;color:var(--title);background:var(--base);padding:8px 10px;border:1px solid var(--line);border-radius:4px}
+.key-editor .key-filter{width:100%;font:inherit;color:var(--title);background:var(--base);padding:8px 10px;border:var(--fd-border-width) var(--fd-border-style) var(--line);border-radius:var(--fd-radius-control)}
 .key-note,.key-label small{font-size:11px;color:var(--muted)}
 .key-note{padding:9px 0;min-height:34px}.key-note.warning{color:var(--accent)}
 .key-list{overflow:auto;padding-right:7px;scrollbar-gutter:stable}
 .key-editor .shortcut{gap:7px;padding:8px 0;flex-wrap:wrap}
 .key-label{margin-right:auto}.key-label small{margin-left:10px}
-.key-editor button{border-radius:4px;padding:5px 8px;border:1px solid var(--line);background:var(--base)}
+.key-editor button{border-radius:var(--fd-radius-control);padding:5px 8px;border:var(--fd-border-width) var(--fd-border-style) var(--line);background:var(--base)}
 .key-editor button:hover,.key-bind.recording{background:var(--raised);border-color:var(--accent)}
 .key-editor .key-reset{border:none;font-size:11px;color:var(--muted);background:transparent}
 .key-editor .shortcut>kbd{color:var(--muted);padding:5px 8px}

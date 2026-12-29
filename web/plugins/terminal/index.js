@@ -3,6 +3,26 @@ const colors={
   dark:{background:'#14181c',foreground:'#d2dce2',cursor:'#7fd6bc',selectionBackground:'#344d50',black:'#172027',red:'#ed927f',green:'#86c6a5',yellow:'#e0bd78',blue:'#81aed9',magenta:'#cba4d0',cyan:'#7bd1cf',white:'#dce2e5'},
   light:{background:'#ffffff',foreground:'#26363e',cursor:'#20756b',selectionBackground:'#c3e1dd',black:'#253039',red:'#a14639',green:'#327650',yellow:'#8a6b22',blue:'#376993',magenta:'#8b558e',cyan:'#22777a',white:'#dae0e2'}
 };
+function readTermTheme(scheme){
+  const fallback=colors[scheme]||colors.dark;
+  if(typeof getComputedStyle!=='function'||typeof document==='undefined'||!document.documentElement)return {...fallback};
+  const style=getComputedStyle(document.documentElement);
+  const pick=(token,key)=>style.getPropertyValue(token)?.trim()||fallback[key];
+  return {
+    background:pick('--fd-term-bg','background'),
+    foreground:pick('--fd-term-fg','foreground'),
+    cursor:pick('--fd-term-cursor','cursor'),
+    selectionBackground:pick('--fd-term-selection','selectionBackground'),
+    black:pick('--fd-term-black','black'),
+    red:pick('--fd-term-red','red'),
+    green:pick('--fd-term-green','green'),
+    yellow:pick('--fd-term-yellow','yellow'),
+    blue:pick('--fd-term-blue','blue'),
+    magenta:pick('--fd-term-magenta','magenta'),
+    cyan:pick('--fd-term-cyan','cyan'),
+    white:pick('--fd-term-white','white')
+  };
+}
 let libraries;
 function loadScript(path){
   return new Promise((resolve,reject)=>{
@@ -99,7 +119,8 @@ export function activate(api){
     s.term?.dispose();s.holder?.remove();sessions.delete(id);
   });
   api.on('theme',mode=>{
-    for(const s of sessions.values())if(s.term)s.term.options.theme=colors[mode];
+    const next=readTermTheme(mode);
+    for(const s of sessions.values())if(s.term)s.term.options.theme=next;
   });
   function mount(el,ctx){
     const hostId=ctx.hostId||'local';
@@ -116,7 +137,7 @@ export function activate(api){
     async function attach(){
       await loadXterm();
       if(ctx.signal.aborted)return;
-      const theme=colors[document.documentElement.dataset.theme]||colors.dark;
+      const theme=readTermTheme(document.documentElement.dataset.theme);
       if(!s.term){
         s.holder=document.createElement('div');s.holder.className='rv-xterm';root.append(s.holder);
         s.term=new window.Terminal({fontFamily:'"Cascadia Code","Cascadia Mono",Consolas,"Liberation Mono",monospace',

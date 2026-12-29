@@ -8,17 +8,17 @@
 .workspace-tab-select{display:flex;align-items:center;gap:7px;min-width:0;height:100%;font-size:12px;text-align:left;padding:0 5px}
 .workspace-tab.selected .workspace-tab-select{color:var(--title)}.workspace-tab.selected .workspace-tab-select .ico{color:var(--accent)}
 .workspace-label{display:block;min-width:0;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
-.workspace-tab-close,.rename-canvas{display:grid;place-items:center;flex:none;width:21px;height:23px;border-radius:3px;padding:2px}
+.workspace-tab-close,.rename-canvas{display:grid;place-items:center;flex:none;width:21px;height:23px;border-radius:var(--fd-radius-badge);padding:2px}
 .workspace-tab-close:hover,.rename-canvas:hover{background:var(--raised);color:var(--title)}
-.top-tools{flex:none}.canvas-row{display:flex;align-items:center;min-width:0;border-radius:5px}
+.top-tools{flex:none}.canvas-row{display:flex;align-items:center;min-width:0;border-radius:var(--fd-radius-nav)}
 .canvas-row.selected{background:var(--tint)}.canvas-row .nav-item{min-width:0;flex:1}
 .canvas-row .nav-item.active{border-color:transparent}.canvas-row .rename-canvas{margin-right:4px;opacity:0}
 .canvas-row:hover .rename-canvas,.canvas-row:focus-within .rename-canvas,.canvas-row.selected .rename-canvas{opacity:1}
 .new-canvas{margin-top:3px;color:var(--muted)}
 .canvas-form{display:grid;gap:15px}.canvas-form label{display:grid;gap:6px;font-size:13px}
-.canvas-form input,.canvas-form select{min-width:0;width:100%;border:1px solid var(--line);background:var(--base);color:var(--title);padding:7px 9px;border-radius:4px}
+.canvas-form input,.canvas-form select{min-width:0;width:100%;border:var(--fd-border-width) var(--fd-border-style) var(--line);background:var(--base);color:var(--title);padding:7px 9px;border-radius:var(--fd-radius-control)}
 .canvas-form .form-options:empty,.canvas-form .form-error:empty{display:none}
-.form-actions{display:flex;justify-content:flex-end;gap:8px}.plain-action{border:1px solid var(--line);border-radius:4px;background:var(--panel);color:var(--text);padding:4px 12px}
+.form-actions{display:flex;justify-content:flex-end;gap:8px}.plain-action{border:var(--fd-border-width) var(--fd-border-style) var(--line);border-radius:var(--fd-radius-control);background:var(--panel);color:var(--text);padding:4px 12px}
 .workspace-confirm{padding-bottom:16px;overflow-wrap:anywhere}
 @media (hover:none){.canvas-row .rename-canvas{opacity:1}}
 @media (max-width:740px){.workspace-tab{max-width:150px}.workspace-tabs{gap:3px}.top-tools{gap:4px}}

@@ -1,0 +1,77 @@
+/* Fielddeck Built-in Theme: Engineering Sharp (Dark) */
+:root {
+  color-scheme: dark;
+  --base: #0d1014;
+  --side: #11161c;
+  --top: #12171e;
+  --panel: #151b23;
+  --raised: #1e2733;
+  --title: #edf2f7;
+  --text: #cbd5e1;
+  --muted: #94a3b8;
+  --faint: #64748b;
+  --line: #334155;
+  --line2: #232d3b;
+  --accent: #f2a03d;
+  --tint: #2b2113;
+  --green: #4ade80;
+  --red: #f87171;
+  --redbg: #2c1619;
+
+  --fd-radius-pane: 0px;
+  --fd-radius-control: 0px;
+  --fd-radius-badge: 0px;
+  --fd-radius-dialog: 0px;
+  --fd-radius-nav: 0px;
+  --radius: 0px;
+
+  --fd-border-width: 1px;
+  --fd-border-style: solid;
+  --fd-pane-bg: var(--panel);
+  --fd-pane-head-bg: #10151c;
+  --fd-pane-shadow: none;
+  --fd-float-shadow: 0 10px 28px rgb(0 0 0 / 56%), 0 0 0 1px var(--line);
+  --fd-float-shadow-focused: 0 14px 36px rgb(0 0 0 / 68%), 0 0 0 1px var(--accent);
+  --fd-accent-fg: #141008;
+
+  --fd-term-bg: #0b0e12;
+  --fd-term-fg: #d7e2ec;
+  --fd-term-cursor: #f2a03d;
+  --fd-term-selection: #2a394a;
+  --fd-term-black: #0f141a;
+  --fd-term-red: #f87171;
+  --fd-term-green: #4ade80;
+  --fd-term-yellow: #facc15;
+  --fd-term-blue: #60a5fa;
+  --fd-term-magenta: #c084fc;
+  --fd-term-cyan: #22d3ee;
+  --fd-term-white: #e2e8f0;
+}
+
+main {
+  background-image:
+    linear-gradient(to right, rgb(148 163 184 / 6%) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(148 163 184 / 6%) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.pane-title,
+.group-label,
+.dialog-head h2,
+.workspace-tab-select {
+  font-family: var(--mono);
+  letter-spacing: 0.02em;
+}
+
+.pane-title {
+  font-size: 12px;
+  text-transform: uppercase;
+}
+
+.pane.focused {
+  border-color: var(--accent);
+}
+
+.workspace-tab.selected:after {
+  height: 2px;
+}

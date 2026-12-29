@@ -12,6 +12,7 @@ import {readable} from './commands.js';
 import {shortcutEditor} from './shortcuts.js';
 import {accountDialog} from './account.js';
 import {computeZMap,normalizeZ,nextFloatRect,clampFloatRect,createFloatingController} from './floating.js';
+import {createThemeManager} from './themes.js';
 
 const $=s=>document.querySelector(s),dialog=$('#dialog'),popup=$('#pane-menu');
 const title=n=>isContainer(n)?(n.title||'容器'):typeInfo(n.type)[0];
@@ -166,13 +167,34 @@ async function reportLink(telemetry){
     return null;
   }
 }
+const SOURCE_LABELS={builtin:'内置',host:'主机',plugin:'插件'};
+const DENSITY_LABELS={auto:'跟随主题',compact:'紧凑',comfortable:'标准',spacious:'宽松'};
+const DENSITY_ORDER=['auto','compact','comfortable','spacious'];
+let host;
+function syncThemeChrome(info){
+  const btn=$('#theme');
+  if(btn){
+    const pair=info.theme?.pair?themeManager.get(info.theme.pair):null;
+    btn.innerHTML=icon(info.scheme==='dark'?'sun':'moon',16);
+    btn.title=pair?('切换至 '+pair.title):(info.scheme==='dark'?'切换至浅色':'切换至深色');
+  }
+  const metaColor=document.querySelector('meta[name="theme-color"]');
+  if(metaColor&&typeof getComputedStyle==='function'){
+    const bg=getComputedStyle(document.documentElement).getPropertyValue('--top').trim();
+    if(bg)metaColor.setAttribute('content',bg);
+  }
+  host?.emit('theme',info.scheme,{id:info.id,scheme:info.scheme,density:info.density});
+  window.dispatchEvent(new Event('resize'));
+}
+const themeManager=createThemeManager({onChange:syncThemeChrome,onNotify:notify});
+themeManager.registerHostThemes(boot.themes);
 const context=()=>({id:focused,type:paneType(focused),hostId:activeHost(),editing:editing(document.activeElement)});
 const services={send,request:rpc.request,notify,editing,isConnected,visible,layout,paneType,context,
-  hosts:hostList,host:getHost,activeHost,setPaneHost,reportLink,
+  hosts:hostList,host:getHost,activeHost,setPaneHost,reportLink,themes:themeManager,
   getSample:key=>latest.get(key),publish,url,status,openPane,
   palette:prefix=>palette.open(prefix),extension:id=>hello?.extensions?.[id]||{},
   dialog:(title,el)=>open(title,el)};
-const host=pluginHost(boot,services);
+host=pluginHost(boot,services);
 function guard(nodes){
   return !nodes.some(n=>host.dirty(n.id))||window.confirm('存在未保存的更改，仍要丢弃并关闭吗？');
 }
@@ -181,12 +203,153 @@ function account(){
     host.reset('logout');ending=true;ws?.close();location.replace('/');
   },()=>guard(workspace.tabs.flatMap(t=>t.canvases.flatMap(c=>canvasLeaves(c)))));
 }
+function renderThemeCards(grid,onSelect){
+  const active=themeManager.current().id;
+  grid.replaceChildren();
+  for(const t of themeManager.list()){
+    const btn=document.createElement('button');
+    btn.type='button';
+    btn.className='theme-card'+(t.id===active?' active':'');
+    btn.dataset.themeOption=t.id;
+    const top=document.createElement('div');top.className='theme-card-top';
+    const titleEl=document.createElement('b');titleEl.textContent=t.title;
+    const schemeEl=document.createElement('span');schemeEl.className='theme-scheme-tag';
+    schemeEl.textContent=t.scheme==='dark'?'深色':'浅色';
+    const badge=document.createElement('span');badge.className='theme-badge';
+    badge.textContent=SOURCE_LABELS[t.source]||t.source;
+    top.append(titleEl,schemeEl,badge);
+    btn.append(top);
+    if(t.description){
+      const desc=document.createElement('small');desc.textContent=t.description;
+      btn.append(desc);
+    }
+    btn.onclick=()=>onSelect(t.id);
+    grid.append(btn);
+  }
+}
+function openThemePicker(){
+  const wrap=document.createElement('div');wrap.className='theme-settings';
+  const grid=document.createElement('div');grid.className='theme-grid';
+  const sync=()=>renderThemeCards(grid,id=>{
+    themeManager.apply(id);
+    render();
+    sync();
+  });
+  sync();
+  const actionsRow=document.createElement('div');actionsRow.className='form-actions';
+  const moreBtn=document.createElement('button');moreBtn.type='button';moreBtn.className='plain-action';
+  moreBtn.textContent='打开外观与自定义 CSS 设置…';
+  moreBtn.onclick=()=>settings();
+  actionsRow.append(moreBtn);
+  wrap.append(grid,actionsRow);
+  open('切换主题',wrap);
+}
 function settings(){
   const container=document.createElement('div');
-  container.innerHTML='<div class="setting">外观<button class="quiet-button" style="width:auto" id="setting-theme"></button></div>';
+  container.className='theme-settings';
+
+  const themeBlock=document.createElement('section');themeBlock.className='theme-block';
+  const themeHeading=document.createElement('h3');themeHeading.textContent='外观与主题';
+  const themeGrid=document.createElement('div');themeGrid.className='theme-grid';
+  themeBlock.append(themeHeading,themeGrid);
+
+  const densityRow=document.createElement('div');densityRow.className='theme-density-row';
+  const densityLabel=document.createElement('label');densityLabel.htmlFor='setting-density';densityLabel.textContent='界面密度';
+  const densitySelect=document.createElement('select');densitySelect.id='setting-density';
+  for(const key of DENSITY_ORDER){
+    const opt=document.createElement('option');opt.value=key;opt.textContent=DENSITY_LABELS[key];
+    densitySelect.append(opt);
+  }
+  densityRow.append(densityLabel,densitySelect);
+  themeBlock.append(densityRow);
+
+  const updateAppearanceUi=()=>{
+    const cur=themeManager.current();
+    renderThemeCards(themeGrid,id=>{
+      themeManager.apply(id);
+      render();
+      updateAppearanceUi();
+    });
+    const autoOpt=densitySelect.querySelector('option[value="auto"]');
+    const recommended=cur.theme?.density||'comfortable';
+    if(autoOpt)autoOpt.textContent='跟随主题（当前：'+DENSITY_LABELS[recommended]+'）';
+    densitySelect.value=cur.densityPref;
+  };
+  densitySelect.onchange=()=>{
+    themeManager.setDensity(densitySelect.value);
+    render();
+    updateAppearanceUi();
+  };
+
+  const cssBlock=document.createElement('section');cssBlock.className='theme-block';
+  const cssHeading=document.createElement('h3');
+  const cssTitle=document.createElement('span');cssTitle.textContent='自定义 CSS';
+  const cssToggleLabel=document.createElement('label');cssToggleLabel.className='theme-css-toggle';
+  const cssEnabledInput=document.createElement('input');cssEnabledInput.type='checkbox';cssEnabledInput.id='setting-user-css-enabled';
+  cssToggleLabel.append(cssEnabledInput,'启用自定义 CSS');
+  cssHeading.append(cssTitle,cssToggleLabel);
+
+  const cssArea=document.createElement('textarea');
+  cssArea.id='setting-user-css';
+  cssArea.className='theme-css-editor';
+  cssArea.spellcheck=false;
+  cssArea.placeholder=':root { --fd-radius-pane: 12px; --fd-gap: 12px; }';
+  const currentCss=themeManager.getUserCss();
+  cssEnabledInput.checked=currentCss.enabled;
+  cssArea.value=currentCss.css;
+
+  const cssActions=document.createElement('div');cssActions.className='theme-css-actions';
+  const applyCssBtn=document.createElement('button');applyCssBtn.type='button';applyCssBtn.className='add-button';applyCssBtn.textContent='应用';
+  const clearCssBtn=document.createElement('button');clearCssBtn.type='button';clearCssBtn.className='plain-action';clearCssBtn.textContent='清空';
+  const exportCssBtn=document.createElement('button');exportCssBtn.type='button';exportCssBtn.className='plain-action';exportCssBtn.textContent='导出 .css';
+  const importCssBtn=document.createElement('button');importCssBtn.type='button';importCssBtn.className='plain-action';importCssBtn.textContent='导入 .css';
+  const importInput=document.createElement('input');importInput.type='file';importInput.accept='.css,text/css';importInput.hidden=true;
+
+  cssEnabledInput.onchange=()=>{
+    themeManager.setUserCss(cssArea.value,cssEnabledInput.checked);
+    render();
+  };
+  applyCssBtn.onclick=()=>{
+    const hasText=cssArea.value.trim().length>0;
+    const enable=hasText?true:cssEnabledInput.checked;
+    cssEnabledInput.checked=enable;
+    themeManager.setUserCss(cssArea.value,enable);
+    render();
+    notify('已应用自定义 CSS');
+  };
+  clearCssBtn.onclick=()=>{
+    cssArea.value='';
+    cssEnabledInput.checked=false;
+    themeManager.setUserCss('',false);
+    render();
+    notify('已清空自定义 CSS');
+  };
+  exportCssBtn.onclick=()=>{
+    const blob=new Blob([cssArea.value],{type:'text/css;charset=utf-8'});
+    const href=URL.createObjectURL(blob);
+    const a=document.createElement('a');a.href=href;a.download='fielddeck-custom.css';
+    document.body.append(a);a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(href),1000);
+  };
+  importCssBtn.onclick=()=>importInput.click();
+  importInput.onchange=async()=>{
+    const file=importInput.files?.[0];importInput.value='';
+    if(!file)return;
+    try{
+      const text=await file.text();
+      cssArea.value=text;
+      cssEnabledInput.checked=text.trim().length>0;
+      themeManager.setUserCss(text,cssEnabledInput.checked);
+      render();
+      notify('已导入自定义 CSS');
+    }catch{notify('读取 CSS 文件失败');}
+  };
+  cssActions.append(applyCssBtn,clearCssBtn,exportCssBtn,importCssBtn,importInput);
+  cssBlock.append(cssHeading,cssArea,cssActions);
+
+  container.append(themeBlock,cssBlock);
+  updateAppearanceUi();
   open('全局设置',container);
-  $('#setting-theme').onclick=()=>{toggleTheme();settings();};
-  $('#setting-theme').textContent=document.documentElement.dataset.theme==='dark'?'深色模式':'浅色模式';
   for(const item of host.settings){
     const section=document.createElement('section'),heading=document.createElement('h3');
     heading.textContent=item.title;container.append(heading,section);item.mount(section);
@@ -385,12 +548,16 @@ function pickDefaultHost(){
     notify('默认目标主机已切换为 '+h.name);
   });
 }
-function theme(mode){
-  document.documentElement.dataset.theme=mode;localStorage.setItem('fielddeck.theme',mode);
-  $('#theme').innerHTML=icon(mode==='dark'?'sun':'moon',16);$('#theme').title=mode==='dark'?'切换至浅色':'切换至深色';
-  host.emit('theme',mode);window.dispatchEvent(new Event('resize'));
+function toggleTheme(){themeManager.toggleScheme();render();}
+function cycleDensity(){
+  const cur=themeManager.current();
+  const idx=DENSITY_ORDER.indexOf(cur.densityPref);
+  const next=DENSITY_ORDER[(idx+1)%DENSITY_ORDER.length];
+  const info=themeManager.setDensity(next);
+  render();
+  const detail=next==='auto'?(DENSITY_LABELS.auto+'（'+DENSITY_LABELS[info.density]+'）'):DENSITY_LABELS[next];
+  notify('界面密度已切换：'+detail);
 }
-function toggleTheme(){theme(document.documentElement.dataset.theme==='dark'?'light':'dark');}
 function toolButton(ic,label,fn,container){
   const b=document.createElement('button');b.className='nav-item';b.title=label;
   b.innerHTML=icon(ic,17)+'<span>'+label+'</span>';b.onclick=fn;container.append(b);
@@ -433,6 +600,8 @@ function registerCore(){
   add('workbench.settings','全局设置','settings',settings);
   add('workbench.keys','快捷键','keyboard',()=>shortcuts(),null,{aliases:['keybindings','shortcuts','热键']});
   add('workbench.theme','切换深浅色','sun',toggleTheme);
+  add('workbench.themePicker','切换主题','palette',openThemePicker,null,{aliases:['theme','主题','外观','skin']});
+  add('workbench.density','切换界面密度','splitY',cycleDensity,null,{aliases:['density','密度','compact','comfortable','spacious']});
   add('account.profile','账号与登录','key',account,null,{aliases:['退出登录','修改密码','logout']});
 }
 registerCore();
@@ -979,11 +1148,17 @@ function paneDom(n,visible,isFloat=false){
 }
 const mobile=matchMedia('(max-width:620px)');
 function actualAxis(n){return mobile.matches?'y':n.axis;}
+function readCssPx(name,fallback){
+  try{
+    const v=parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name));
+    return Number.isFinite(v)&&v>=0?v:fallback;
+  }catch{return fallback;}
+}
 function foldExtent(n,axis){
-  if(n.folded)return axis==='y'?38:(n.axis?158:135);
+  if(n.folded)return axis==='y'?Math.round(readCssPx('--fd-pane-head-h',37)+readCssPx('--fd-border-width',1)):(n.axis?158:135);
   if(!n.axis)return null;
   const a=foldExtent(n.a,axis),b=foldExtent(n.b,axis);if(a==null||b==null)return null;
-  return actualAxis(n)===axis?a+b+8:Math.max(a,b);
+  return actualAxis(n)===axis?a+b+Math.round(readCssPx('--fd-gap',8)):Math.max(a,b);
 }
 function size(node,first,second){
   const axis=actualAxis(node),a=foldExtent(node.a,axis),b=foldExtent(node.b,axis);
@@ -1035,6 +1210,7 @@ function render(){
   for(const {view} of panes.values())view?.resize?.();
   for(const tool of host.tools)tool.button.hidden=!!tool.when&&!tool.when(context());
   host.emit('visibility',services.visible());persist();if(dialog.open)drawTree();
+  themeManager.notifyLayout();
 }
 function focusDirection(key){
   const el=nodeElement(focused);if(!el||zoomed)return;
@@ -1091,7 +1267,7 @@ function clampFloatsToLayer(){
   }
   if(changed)persist();
 }
-window.addEventListener('resize',clampFloatsToLayer);
+window.addEventListener('resize',()=>{clampFloatsToLayer();themeManager.notifyLayout();});
 window.addEventListener('blur',()=>host.reset('blur'));
 window.addEventListener('pagehide',()=>host.reset('pagehide'));
 document.addEventListener('visibilitychange',()=>{if(document.hidden)host.reset('hidden');});
@@ -1146,6 +1322,6 @@ function connect(){
 }
 function tick(){$('#clock').textContent=new Date().toLocaleTimeString('en-GB',{hour12:false});host.emit('tick');}
 mobile.addEventListener('change',render);
-host.emit('start');host.router.start();theme(localStorage.getItem('fielddeck.theme')==='light'?'light':'dark');
+host.emit('start');host.router.start();themeManager.init();
 render();updateConnection();tick();setInterval(tick,1000);connect();
 if(host.failures.length)notify('插件加载失败 · '+host.failures.join(' / '));

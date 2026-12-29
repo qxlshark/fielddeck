@@ -3,6 +3,7 @@ import {commands} from './commands.js';
 import {icon} from './icons.js';
 import {inputRouter} from './input-router.js';
 import {createLinkSelector} from './link-selector.js';
+import {validateThemeDef} from './themes.js';
 
 const name=/^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$/;
 const presetKey=/^[a-z][a-z0-9_-]{0,47}$/;
@@ -90,9 +91,23 @@ function validClientEntry(id,entry){
   if(entry.includes('..')||entry.includes('\\')||entry.includes('://')||/[?#\0]/.test(entry))return false;
   return entry.startsWith('./plugins/'+id+'/')||entry.startsWith('/plugins/'+id+'/');
 }
+function resolvePluginThemeCss(pluginId,css){
+  if(css===undefined||css===null)return null;
+  if(typeof css!=='string'||!css.trim())throw Error('主题样式路径无效');
+  const trimmed=css.trim();
+  if(trimmed.startsWith('/')||trimmed.includes('..')||trimmed.includes('\\')||trimmed.includes('://')||/[?#\0]/.test(trimmed)){
+    throw Error('主题样式路径不可用 '+css);
+  }
+  const baseOrigin=globalThis.location?.origin||'https://localhost';
+  const url=new URL(trimmed,baseOrigin+'/plugins/'+pluginId+'/');
+  if(url.origin!==baseOrigin||!url.pathname.startsWith('/plugins/'+pluginId+'/')||!url.pathname.toLowerCase().endsWith('.css')){
+    throw Error('主题样式路径不可用 '+css);
+  }
+  return url.pathname;
+}
 export function pluginHost(boot,services){
   if(boot.apiVersion!==1&&boot.apiVersion!==2)throw Error('当前插件协议不受支持');
-  const catalog=commands(services.notify),panes=new Map(),layouts=new Map(),hooks=new Map();
+  const catalog=commands(services.notify),panes=new Map(),layouts=new Map(),hooks=new Map(),disposers=new Map(),localThemes=new Map();
   const providers=new Map(),tasks=[],settings=[],tools=[],inputs=new Map(),topicSubs=[],loaded=[],failures=[];
   const router=inputRouter(inputs,services,boot.hostId||'local');
   const can=permission=>!permission||Object.values(boot.plugins).some(perms=>perms.includes(permission));
@@ -256,15 +271,48 @@ export function pluginHost(boot,services){
         if(url.origin!==location.origin||!url.pathname.startsWith('/plugins/'+id+'/'))throw Error('样式地址不可用');
         const tag=document.createElement('link');tag.rel='stylesheet';tag.href=url.href;
         document.head.append(tag);dispose.push(()=>tag.remove());
+      },
+      theme(def){
+        if(!def||typeof def!=='object')throw Error('主题定义必须为对象');
+        if(!can(def.permission))return;
+        const cssUrl=resolvePluginThemeCss(id,def.css);
+        const normalized=validateThemeDef({...def,cssUrl});
+        if(typeof services.registerTheme==='function'){
+          const off=services.registerTheme(normalized,'plugin',id);
+          if(typeof off==='function')dispose.push(off);
+          return off;
+        }
+        if(services.themes&&typeof services.themes.register==='function'){
+          const off=services.themes.register(normalized,'plugin',id);
+          dispose.push(off);
+          return off;
+        }
+        if(localThemes.has(normalized.id))throw Error('重复的主题标识 '+normalized.id);
+        localThemes.set(normalized.id,{...normalized,source:'plugin',pluginId:id});
+        const off=()=>localThemes.delete(normalized.id);
+        dispose.push(off);
+        return off;
       }
     });
     try{
       await activate(api);
+      disposers.set(id,dispose);
       loaded.push(id);
     }catch(e){
       for(const undo of dispose.reverse())undo();
       failures.push(id);console.error('Plugin '+id,e);
     }
+  }
+  function unload(id){
+    const list=disposers.get(id);
+    if(!list)return false;
+    disposers.delete(id);
+    const idx=loaded.indexOf(id);
+    if(idx>=0)loaded.splice(idx,1);
+    for(const undo of list.reverse()){
+      try{undo();}catch(e){console.error('Unload '+id,e);}
+    }
+    return true;
   }
   async function load(){
     for(const id of Object.keys(boot.plugins)){
@@ -313,7 +361,8 @@ export function pluginHost(boot,services){
     }
   }
   return {
-    catalog,panes,can,load,install,inputs,router,tools,tasks,settings,providers,
+    catalog,panes,can,load,install,unload,inputs,router,tools,tasks,settings,providers,
+    themes:services.themes||localThemes,
     emit,publishTopic,onTopic:subscribeTopic,reset:router.reset,dirty,loaded,failures
   };
 }

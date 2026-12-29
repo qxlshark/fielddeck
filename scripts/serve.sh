@@ -34,6 +34,12 @@ fi
 if [[ -v FIELDDECK_PLUGIN_DIRS && -n $FIELDDECK_PLUGIN_DIRS ]]; then
     export FIELDDECK_PLUGIN_DIRS
 fi
+if [[ ! -v FIELDDECK_THEME_DIRS && -f $config_dir/theme-dirs ]]; then
+    FIELDDECK_THEME_DIRS=$(paste -sd: <(grep -v '^[[:space:]]*\(#\|$\)' "$config_dir/theme-dirs" || true))
+fi
+if [[ -v FIELDDECK_THEME_DIRS && -n $FIELDDECK_THEME_DIRS ]]; then
+    export FIELDDECK_THEME_DIRS
+fi
 export FIELDDECK_CONFIG_DIR="$config_dir"
 if [[ ! -v FIELDDECK_MANAGED_UNITS && -f $config_dir/managed-units ]]; then
     export FIELDDECK_MANAGED_UNITS=$(<"$config_dir/managed-units")
